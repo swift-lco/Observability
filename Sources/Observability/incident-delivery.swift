@@ -178,6 +178,20 @@ public actor IncidentDelivery: IncidentNotifier {
         entries
     }
 
+    /// When a notification for `ruleId` from `serviceName` was last queued.
+    public func lastQueued(
+        ruleId: String,
+        serviceName: String
+    ) -> Date? {
+        entries
+            .filter {
+                $0.notification.ruleId == ruleId
+                    && $0.notification.serviceName == serviceName
+            }
+            .map(\.queuedAt)
+            .max()
+    }
+
     /// Tries each channel in order; nil when delivered, else this attempt's failures.
     private func attempt(
         _ id: UUID,
@@ -370,6 +384,46 @@ public actor IncidentDelivery: IncidentNotifier {
 }
 
 public extension IncidentDelivery {
+    /// Where `standard` and `direct` keep a service's spool.
+    static func spoolURL(
+        serviceName: String
+    ) -> URL {
+        URL.homeDirectory
+            .appendingPathComponent(
+                "api-logs/observability",
+                isDirectory: true
+            )
+            .appendingPathComponent(
+                "\(serviceName)-incidents.json"
+            )
+    }
+
+    /// Direct SMTP only, for mailer/v2 itself: its own alerts must not depend on it.
+    static func direct(
+        serviceName: String,
+        recipients: [String],
+        alertsAccount: String = "alerts",
+        diagnostics: @escaping @Sendable (String) -> Void = {
+            print("[observability] \($0)")
+        }
+    ) -> IncidentDelivery {
+        IncidentDelivery(
+            channels: [
+                IncidentDeliveryChannel(
+                    name: "smtp:\(alertsAccount)",
+                    notifier: MailIncidentNotifier(
+                        account: alertsAccount,
+                        recipients: recipients
+                    )
+                ),
+            ],
+            spool: spoolURL(
+                serviceName: serviceName
+            ),
+            diagnostics: diagnostics
+        )
+    }
+
     /// mailer/v2 first, then direct SMTP with the host's `alerts` mail account,
     /// spooled at `~/api-logs/observability/<service>-incidents.json` (beside the
     /// service logs). Retried on the monitor's tick.
@@ -396,14 +450,9 @@ public extension IncidentDelivery {
                     )
                 ),
             ],
-            spool: URL.homeDirectory
-                .appendingPathComponent(
-                    "api-logs/observability",
-                    isDirectory: true
-                )
-                .appendingPathComponent(
-                    "\(serviceName)-incidents.json"
-                ),
+            spool: spoolURL(
+                serviceName: serviceName
+            ),
             diagnostics: diagnostics
         )
     }

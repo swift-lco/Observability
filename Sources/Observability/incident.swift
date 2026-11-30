@@ -4,6 +4,9 @@ import HTTP
 public enum IncidentNotificationKind: String, Sendable, Codable {
     case opened
     case recovered
+
+    /// Not an incident: a service announcing itself (start, restart, configuration).
+    case notice
 }
 
 public struct IncidentNotification: Sendable, Codable, Equatable {

@@ -67,6 +67,10 @@ let package = Package(
                     package: "Mail"
                 ),
                 .product(
+                    name: "SMTP",
+                    package: "Mail"
+                ),
+                .product(
                     name: "Readers",
                     package: "Readers"
                 ),

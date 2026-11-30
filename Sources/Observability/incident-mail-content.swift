@@ -5,9 +5,18 @@ public enum IncidentMailContent {
     public static func subject(
         for notification: IncidentNotification
     ) -> String {
-        let prefix = notification.kind == .opened
-            ? "ALERT"
-            : "RECOVERED"
+        let prefix: String
+
+        switch notification.kind {
+        case .opened:
+            prefix = "ALERT"
+
+        case .recovered:
+            prefix = "RECOVERED"
+
+        case .notice:
+            prefix = "NOTICE"
+        }
 
         return "[\(prefix)] \(notification.serviceName): \(notification.ruleTitle)"
     }

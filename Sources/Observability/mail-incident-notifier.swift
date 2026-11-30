@@ -1,6 +1,7 @@
 import Foundation
 import Mail
 import MailFrame
+import SMTP
 
 public enum MailIncidentNotifierError: Error, LocalizedError, Equatable {
     case configurationMissing(String)
@@ -51,9 +52,56 @@ public struct MailIncidentNotifier: IncidentNotifier {
         self.configuration = configuration
     }
 
+    /// Whether a send could go out now: configuration loaded, account present with
+    /// an SMTP server, and its login resolvable. Nil when ready, else why not.
+    /// Connects to nothing.
+    public func readiness() async -> String? {
+        do {
+            let client = try client()
+            _ = try await client.0.configuration.server.resolveCredentials(
+                using: client.0.credentials
+            )
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     public func notify(
         _ notification: IncidentNotification
     ) async throws {
+        let (client, sender) = try client()
+
+        let to = try recipients.map { recipient in
+            do {
+                return try NamedAddress(
+                    recipient
+                )
+            } catch {
+                throw MailIncidentNotifierError.invalidRecipient(
+                    recipient
+                )
+            }
+        }
+
+        try await client.send(
+            MailMessage(
+                from: sender,
+                to: to,
+                subject: IncidentMailContent.subject(
+                    for: notification
+                ),
+                body: .text(
+                    IncidentMailContent.body(
+                        for: notification
+                    )
+                ),
+                date: Date()
+            )
+        )
+    }
+
+    private func client() throws -> (SMTPClient, NamedAddress) {
         let accounts: MailAccounts
 
         switch configuration() {
@@ -95,32 +143,9 @@ public struct MailIncidentNotifier: IncidentNotifier {
             )
         }
 
-        let to = try recipients.map { recipient in
-            do {
-                return try NamedAddress(
-                    recipient
-                )
-            } catch {
-                throw MailIncidentNotifierError.invalidRecipient(
-                    recipient
-                )
-            }
-        }
-
-        try await client.send(
-            MailMessage(
-                from: sender.address,
-                to: to,
-                subject: IncidentMailContent.subject(
-                    for: notification
-                ),
-                body: .text(
-                    IncidentMailContent.body(
-                        for: notification
-                    )
-                ),
-                date: Date()
-            )
+        return (
+            client,
+            sender.address
         )
     }
 }
