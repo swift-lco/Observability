@@ -19,6 +19,10 @@ public struct ServiceDigest: Sendable, Codable, Equatable {
     public var connections: [String: Int] = [:]
     public var memoryPressure: [String: Int] = [:]
 
+    /// Calls made per upstream host, and how many of them failed.
+    public var outboundCalls: [String: Int] = [:]
+    public var outboundFailures: [String: Int] = [:]
+
     public var samples = 0
     public var bufferPeakBytes = 0
     public var bufferMaximumBytes: Int?
@@ -89,6 +93,13 @@ public struct ServiceDigest: Sendable, Codable, Equatable {
 
         case .memoryPressure(let pressure):
             memoryPressure[pressure.level.rawValue, default: 0] += 1
+
+        case .outbound(let call):
+            outboundCalls[call.host, default: 0] += 1
+
+            if call.failed {
+                outboundFailures[call.host, default: 0] += 1
+            }
         }
     }
 
@@ -113,6 +124,10 @@ public struct ServiceDigest: Sendable, Codable, Equatable {
 
         if pressure > 0 {
             concerns.append("\(pressure) memory-pressure events")
+        }
+
+        for (host, failures) in outboundFailures.sorted(by: { $0.key < $1.key }) where failures > 0 {
+            concerns.append("\(failures) of \(outboundCalls[host] ?? failures) calls to \(host) failed")
         }
 
         if incidentsOpened > 0 {
@@ -166,6 +181,7 @@ public struct ServiceDigest: Sendable, Codable, Equatable {
             + "peaks: buffer \(buffer), connections \(connectionPeak)\(connectionLimit), "
             + "footprint \(mib(footprintPeakBytes)); "
             + "memory pressure: \(count(memoryPressure)); "
+            + "outbound: \(count(outboundCalls)), failed \(count(outboundFailures)); "
             + "incidents: \(incidentsOpened) opened, \(incidentsRecovered) recovered; "
             + "starts: \(starts)"
     }

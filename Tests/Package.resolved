@@ -1,5 +1,5 @@
 {
-  "originHash" : "ff1ccf6a3c3b3c8607a0fa29134545e5cf0e260987c7de509aef2c643d838892",
+  "originHash" : "272b786a75acd894d0efef412b82f50edb6815b5114330f40b122720de1293df",
   "pins" : [
     {
       "identity" : "ansi",
@@ -43,7 +43,7 @@
       "location" : "https://github.com/swift-lco/Cryptography.git",
       "state" : {
         "branch" : "master",
-        "revision" : "c500dc8dfb272c39f1c71b912e4cf6c9c959f6b9"
+        "revision" : "01e17889f2b16c05afc22580f8f3cdee2d84ce3d"
       }
     },
     {
@@ -304,7 +304,7 @@
       "location" : "https://github.com/swift-webc/Server.git",
       "state" : {
         "branch" : "master",
-        "revision" : "0a6fd8503d3bd8898c05674c89c75f7ca766527a"
+        "revision" : "1cbab154ba09c110099d1c0ce2486df4beadb76a"
       }
     },
     {

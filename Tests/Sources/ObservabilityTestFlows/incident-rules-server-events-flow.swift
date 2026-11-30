@@ -419,6 +419,69 @@ extension ObservabilityFlowSuite {
             )
         }
 
+        Step("three failed calls to one dependency open one incident for that host") {
+            let recorder = NotificationRecorder()
+
+            let monitor = IncidentMonitor(
+                rules: .standardAPI,
+                capacityRules: [],
+                notifier: recorder.notifier,
+                diagnostics: { _ in }
+            )
+
+            let start = Date()
+
+            func call(
+                _ host: String,
+                status: Int?,
+                at seconds: Double
+            ) -> ServerEvent {
+                .outbound(
+                    ServerOutboundEvent(
+                        serviceName: "connector",
+                        timestamp: start.addingTimeInterval(
+                            seconds
+                        ),
+                        method: "POST",
+                        url: "https://\(host)/dataman/v2/leads",
+                        host: host,
+                        status: status,
+                        failure: status == nil ? "timed out" : nil,
+                        duration: .seconds(1)
+                    )
+                )
+            }
+
+            await monitor.record(call("malinois.lan", status: 503, at: 0))
+            await monitor.record(call("malinois.lan", status: 200, at: 1))
+            await monitor.record(call("malinois.lan", status: nil, at: 2))
+            await monitor.record(call("api.example.com", status: 500, at: 3))
+
+            try Expect.true(
+                !recorder.all.contains { $0.ruleId == "dependency.calls.failing" },
+                "outbound.below-threshold"
+            )
+
+            await monitor.record(call("malinois.lan", status: 502, at: 4))
+
+            let opened = recorder.all.filter {
+                $0.ruleId == "dependency.calls.failing"
+            }
+
+            try Expect.equal(
+                opened.map(\.scope),
+                [
+                    "connector|malinois.lan"
+                ],
+                "outbound.incident-per-host"
+            )
+
+            try Expect.true(
+                opened.first?.latestDetail?.contains("POST https://malinois.lan/dataman/v2/leads: status 502") == true,
+                "outbound.detail"
+            )
+        }
+
         Step("ordinary refusals open an incident only past the spike threshold") {
             let recorder = NotificationRecorder()
 

@@ -309,6 +309,10 @@ public actor IncidentMonitor {
         case .capacity:
             return service
 
+        case .outbound(let call):
+            // Per upstream host, whatever the scope: one failing dependency, one incident.
+            return "\(service)|\(call.host)"
+
         case .memoryPressure(let pressure):
             switch scope {
             case .failure:
@@ -375,6 +379,10 @@ public actor IncidentMonitor {
 
         case .capacity:
             return nil
+
+        case .outbound(let call):
+            let outcome = call.failure ?? "status \(call.status ?? 0)"
+            return "\(call.method) \(call.url): \(outcome)"
 
         case .memoryPressure(let pressure):
             return "memory pressure \(pressure.level.rawValue); "

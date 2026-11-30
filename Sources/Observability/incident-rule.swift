@@ -27,6 +27,9 @@ public enum IncidentRuleMatch: Sendable {
     /// The system reported memory pressure at or above this level.
     case memoryPressure(atLeast: ServerMemoryPressureLevel)
 
+    /// Outbound calls that got no response or a 5xx.
+    case outboundFailures
+
     func matches(
         _ event: ServerEvent
     ) -> Bool {
@@ -96,6 +99,13 @@ public enum IncidentRuleMatch: Sendable {
             }
 
             return pressure.level >= minimum
+
+        case .outboundFailures:
+            guard case .outbound(let call) = event else {
+                return false
+            }
+
+            return call.failed
         }
     }
 }
@@ -259,6 +269,15 @@ public extension Array where Element == IncidentRule {
                     minimumRatio: 0.10
                 ),
                 window: 300,
+                recoveryInterval: 600
+            ),
+            .init(
+                id: "dependency.calls.failing",
+                title: "Calls to a dependency failing",
+                scope: .dependency,
+                match: .outboundFailures,
+                threshold: .count(3),
+                window: 120,
                 recoveryInterval: 600
             ),
             .init(
