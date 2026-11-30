@@ -1,10 +1,12 @@
 import Foundation
 import HTTP
+import Server
 
 public final class ObservationSystem: @unchecked Sendable {
-    public let activity: HTTPActivityCallback
+    /// Pass to `ServerProcess(events:)` (combined with the event log).
+    public let events: ServerEventCallback
 
-    private let continuation: AsyncStream<HTTPActivityEvent>.Continuation
+    private let continuation: AsyncStream<ServerEvent>.Continuation
     private let worker: Task<Void, Never>
     private let ticker: Task<Void, Never>
 
@@ -17,7 +19,7 @@ public final class ObservationSystem: @unchecked Sendable {
             print("[observability] \($0)")
         }
     ) {
-        let pair = AsyncStream<HTTPActivityEvent>.makeStream(
+        let pair = AsyncStream<ServerEvent>.makeStream(
             bufferingPolicy: .bufferingNewest(
                 bufferLimit
             )
@@ -30,7 +32,7 @@ public final class ObservationSystem: @unchecked Sendable {
         )
 
         self.continuation = pair.continuation
-        self.activity = { event in
+        self.events = { event in
             let result = pair.continuation.yield(
                 event
             )

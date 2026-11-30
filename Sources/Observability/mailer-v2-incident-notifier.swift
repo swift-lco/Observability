@@ -156,6 +156,12 @@ public struct MailerIncidentNotifier: IncidentNotifier {
             )
         }
 
+        if let detail = notification.latestDetail {
+            lines.append(
+                "Latest: \(detail)"
+            )
+        }
+
         if let failure = notification.latestFailure {
             lines.append(contentsOf: [
                 "Failure code: \(failure.code)",

@@ -22,6 +22,9 @@ public struct IncidentNotification: Sendable {
     public let sampleRequestIds: [String]
     public let latestFailure: HTTPFailure?
 
+    /// The latest matching refusal or connection event, without client addresses.
+    public let latestDetail: String?
+
     public init(
         kind: IncidentNotificationKind,
         incidentId: UUID,
@@ -36,7 +39,8 @@ public struct IncidentNotification: Sendable {
         totalCount: Int,
         ratio: Double,
         sampleRequestIds: [String],
-        latestFailure: HTTPFailure?
+        latestFailure: HTTPFailure?,
+        latestDetail: String? = nil
     ) {
         self.kind = kind
         self.incidentId = incidentId
@@ -52,5 +56,6 @@ public struct IncidentNotification: Sendable {
         self.ratio = ratio
         self.sampleRequestIds = sampleRequestIds
         self.latestFailure = latestFailure
+        self.latestDetail = latestDetail
     }
 }

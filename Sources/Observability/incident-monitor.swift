@@ -1,5 +1,6 @@
 import Foundation
 import HTTP
+import Server
 
 public actor IncidentMonitor {
     private struct BucketKey: Hashable, Sendable {
@@ -12,6 +13,7 @@ public actor IncidentMonitor {
         let matched: Bool
         let requestId: String?
         let failure: HTTPFailure?
+        let detail: String?
     }
 
     private struct ActiveIncident: Sendable {
@@ -26,6 +28,7 @@ public actor IncidentMonitor {
         var ratio: Double
         var sampleRequestIds: [String]
         var latestFailure: HTTPFailure?
+        var latestDetail: String?
     }
 
     private let rules: [IncidentRule]
@@ -48,7 +51,7 @@ public actor IncidentMonitor {
     }
 
     public func record(
-        _ event: HTTPActivityEvent
+        _ event: ServerEvent
     ) async {
         for rule in rules {
             let scope = scopeValue(
@@ -81,8 +84,15 @@ public actor IncidentMonitor {
                 Sample(
                     timestamp: event.timestamp,
                     matched: matched,
-                    requestId: event.requestId,
-                    failure: event.failure
+                    requestId: Self.requestId(
+                        of: event
+                    ),
+                    failure: Self.failure(
+                        of: event
+                    ),
+                    detail: Self.detail(
+                        of: event
+                    )
                 )
             )
 
@@ -112,6 +122,7 @@ public actor IncidentMonitor {
                 incident.ratio = evaluation.ratio
                 incident.sampleRequestIds = evaluation.sampleRequestIds
                 incident.latestFailure = evaluation.latestFailure
+                incident.latestDetail = evaluation.latestDetail
                 active[key] = incident
                 continue
             }
@@ -127,7 +138,8 @@ public actor IncidentMonitor {
                 totalCount: evaluation.totalCount,
                 ratio: evaluation.ratio,
                 sampleRequestIds: evaluation.sampleRequestIds,
-                latestFailure: evaluation.latestFailure
+                latestFailure: evaluation.latestFailure,
+                latestDetail: evaluation.latestDetail
             )
 
             active[key] = incident
@@ -172,20 +184,120 @@ public actor IncidentMonitor {
 
     private func scopeValue(
         for scope: IncidentRuleScope,
-        event: HTTPActivityEvent
+        event: ServerEvent
     ) -> String {
-        switch scope {
-        case .service:
-            return event.serviceName
+        let service = event.serviceName
 
-        case .route:
-            return "\(event.serviceName)|\(event.routePattern ?? event.path)"
+        switch event {
+        case .request(let request):
+            switch scope {
+            case .service:
+                return service
 
-        case .failure:
-            return "\(event.serviceName)|\(event.failure?.code ?? "status.\(event.status.code)")"
+            case .route:
+                return "\(service)|\(request.routePattern ?? request.path)"
 
-        case .dependency:
-            return "\(event.serviceName)|\(event.failure?.dependency ?? "unknown")"
+            case .failure:
+                return "\(service)|\(request.failure?.code ?? "status.\(request.status.code)")"
+
+            case .dependency:
+                return "\(service)|\(request.failure?.dependency ?? "unknown")"
+            }
+
+        case .refusal(let refusal):
+            switch scope {
+            case .service,
+                 .dependency:
+                return service
+
+            case .route:
+                return "\(service)|\(refusal.target ?? "-")"
+
+            case .failure:
+                return "\(service)|refusal.\(refusal.reason.rawValue)"
+            }
+
+        case .connection(let connection):
+            switch scope {
+            case .failure:
+                return "\(service)|connection.\(Self.connectionKindName(connection.kind))"
+
+            default:
+                return service
+            }
+        }
+    }
+
+    private static func requestId(
+        of event: ServerEvent
+    ) -> String? {
+        guard case .request(let request) = event else {
+            return nil
+        }
+
+        return request.requestId
+    }
+
+    private static func failure(
+        of event: ServerEvent
+    ) -> HTTPFailure? {
+        guard case .request(let request) = event else {
+            return nil
+        }
+
+        return request.failure
+    }
+
+    /// What happened, for incident mail. Never the client address: mail leaves the host.
+    private static func detail(
+        of event: ServerEvent
+    ) -> String? {
+        switch event {
+        case .request:
+            return nil
+
+        case .refusal(let refusal):
+            let request = [
+                refusal.method,
+                refusal.target,
+            ]
+            .compactMap {
+                $0
+            }
+            .joined(
+                separator: " "
+            )
+
+            return "refused \(refusal.status.code) \(refusal.reason.rawValue)"
+                + (request.isEmpty ? "" : " (\(request))")
+                + ": \(refusal.detail)"
+
+        case .connection(let connection):
+            switch connection.kind {
+            case .refusedAtCapacity(let maximum):
+                return "connection refused: \(maximum) connections open"
+
+            default:
+                return "connection \(connectionKindName(connection.kind))"
+            }
+        }
+    }
+
+    private static func connectionKindName(
+        _ kind: ServerConnectionEvent.Kind
+    ) -> String {
+        switch kind {
+        case .refusedAtCapacity:
+            return "refused-at-capacity"
+
+        case .sendDeadline:
+            return "send-deadline"
+
+        case .sendFailed:
+            return "send-failed"
+
+        case .receiveFailed:
+            return "receive-failed"
         }
     }
 
@@ -198,7 +310,8 @@ public actor IncidentMonitor {
         totalCount: Int,
         ratio: Double,
         sampleRequestIds: [String],
-        latestFailure: HTTPFailure?
+        latestFailure: HTTPFailure?,
+        latestDetail: String?
     ) {
         let matched = samples.filter {
             $0.matched
@@ -244,13 +357,21 @@ public actor IncidentMonitor {
             }
             .first
 
+        let latestDetail = matched
+            .reversed()
+            .compactMap {
+                $0.detail
+            }
+            .first
+
         return (
             triggered,
             matchedCount,
             totalCount,
             ratio,
             requestIds,
-            latestFailure
+            latestFailure,
+            latestDetail
         )
     }
 
@@ -273,7 +394,8 @@ public actor IncidentMonitor {
             totalCount: incident.totalCount,
             ratio: incident.ratio,
             sampleRequestIds: incident.sampleRequestIds,
-            latestFailure: incident.latestFailure
+            latestFailure: incident.latestFailure,
+            latestDetail: incident.latestDetail
         )
     }
 

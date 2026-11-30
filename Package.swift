@@ -24,6 +24,10 @@ let package = Package(
         .package(
             url: "https://github.com/swift-lco/Cryptography.git",
             branch: "master"
+        ),
+        .package(
+            url: "https://github.com/swift-webc/Server.git",
+            branch: "master"
         )
     ],
     targets: [
@@ -37,6 +41,10 @@ let package = Package(
                 .product(
                     name: "Cryptography",
                     package: "Cryptography"
+                ),
+                .product(
+                    name: "Server",
+                    package: "Server"
                 )
             ]
         )

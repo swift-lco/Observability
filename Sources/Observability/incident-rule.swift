@@ -1,5 +1,6 @@
 import Foundation
 import HTTP
+import Server
 
 public enum IncidentRuleScope: String, Sendable, Codable {
     case service
@@ -14,20 +15,35 @@ public enum IncidentRuleMatch: Sendable {
     case failureKinds(Set<HTTPFailureKind>)
     case failureSeverities(Set<HTTPFailureSeverity>)
 
+    /// Requests the connection handler refused for one of these reasons.
+    case refusalReasons(Set<ServerRefusal.Reason>)
+
+    /// Connections refused because `maxConnections` were open.
+    case connectionsRefusedAtCapacity
+
+    /// Responses the client did not take before the send deadline.
+    case sendDeadlines
+
     func matches(
-        _ event: HTTPActivityEvent
+        _ event: ServerEvent
     ) -> Bool {
         switch self {
         case .statusFamily(let family):
-            return event.status.family == family
+            return event.status?.family == family
 
         case .statusCodes(let codes):
+            guard let status = event.status else {
+                return false
+            }
+
             return codes.contains(
-                event.status.code
+                status.code
             )
 
         case .failureKinds(let kinds):
-            guard let failure = event.failure else {
+            guard case .request(let request) = event,
+                  let failure = request.failure
+            else {
                 return false
             }
 
@@ -36,13 +52,40 @@ public enum IncidentRuleMatch: Sendable {
             )
 
         case .failureSeverities(let severities):
-            guard let failure = event.failure else {
+            guard case .request(let request) = event,
+                  let failure = request.failure
+            else {
                 return false
             }
 
             return severities.contains(
                 failure.severity
             )
+
+        case .refusalReasons(let reasons):
+            guard case .refusal(let refusal) = event else {
+                return false
+            }
+
+            return reasons.contains(
+                refusal.reason
+            )
+
+        case .connectionsRefusedAtCapacity:
+            guard case .connection(let connection) = event,
+                  case .refusedAtCapacity = connection.kind
+            else {
+                return false
+            }
+
+            return true
+
+        case .sendDeadlines:
+            guard case .connection(let connection) = event else {
+                return false
+            }
+
+            return connection.kind == .sendDeadline
         }
     }
 }
@@ -118,6 +161,59 @@ public extension Array where Element == IncidentRule {
                 ]),
                 threshold: .count(2),
                 window: 120,
+                recoveryInterval: 600
+            ),
+            .init(
+                id: "server.buffer-budget.refusing",
+                title: "Requests refused: shared request buffer full",
+                scope: .service,
+                match: .refusalReasons([
+                    .bufferBudget
+                ]),
+                threshold: .immediate,
+                window: 60,
+                recoveryInterval: 600
+            ),
+            .init(
+                id: "server.connections.refused",
+                title: "Connections refused: maxConnections reached",
+                scope: .service,
+                match: .connectionsRefusedAtCapacity,
+                threshold: .immediate,
+                window: 60,
+                recoveryInterval: 600
+            ),
+            .init(
+                id: "server.refusals.spike",
+                title: "Spike in refused requests",
+                scope: .failure,
+                match: .refusalReasons(
+                    Set(ServerRefusal.Reason.allCases)
+                        .subtracting([.bufferBudget])
+                ),
+                threshold: .count(20),
+                window: 300,
+                recoveryInterval: 600
+            ),
+            .init(
+                id: "server.timeouts.spike",
+                title: "Spike in client timeouts",
+                scope: .service,
+                match: .refusalReasons([
+                    .headerTimeout,
+                    .contentTimeout
+                ]),
+                threshold: .count(10),
+                window: 300,
+                recoveryInterval: 600
+            ),
+            .init(
+                id: "server.send-deadlines.spike",
+                title: "Clients not receiving responses (send deadline)",
+                scope: .service,
+                match: .sendDeadlines,
+                threshold: .count(5),
+                window: 300,
                 recoveryInterval: 600
             ),
             .init(
