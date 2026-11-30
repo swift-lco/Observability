@@ -46,6 +46,45 @@ private func refusal(
     )
 }
 
+private func capacity(
+    bufferPeak: Int,
+    at seconds: Double,
+    start: Date,
+    footprint: Int = 64 * 1_048_576
+) -> ServerEvent {
+    .capacity(
+        ServerCapacitySample(
+            serviceName: "svc",
+            timestamp: start.addingTimeInterval(
+                seconds
+            ),
+            interval: .seconds(15),
+            buffer: ServerGauge(
+                current: bufferPeak,
+                peak: bufferPeak,
+                maximum: 100
+            ),
+            connections: ServerGauge(
+                current: 1,
+                peak: 1,
+                maximum: 1_024
+            ),
+            refusedConnections: 0,
+            pendingOperations: 0,
+            process: ServerProcessMemory(
+                footprintBytes: footprint,
+                lifetimePeakBytes: footprint
+            ),
+            system: ServerSystemMemory(
+                totalBytes: 16 * 1_073_741_824,
+                availableBytes: 8 * 1_073_741_824,
+                pressure: .normal
+            ),
+            uptime: .seconds(seconds)
+        )
+    )
+}
+
 extension ObservabilityFlowSuite {
     static let incidentRulesServerEventsFlow = TestFlow(
         "observability.incident-rules.server-events",
@@ -160,7 +199,227 @@ extension ObservabilityFlowSuite {
             )
         }
 
-                Step("ordinary refusals open an incident only past the spike threshold") {
+                Step("capacity rules open after the sustain time and recover only below the lower level") {
+            let recorder = NotificationRecorder()
+
+            let monitor = IncidentMonitor(
+                rules: [],
+                capacityRules: .standard,
+                notifier: recorder.notifier,
+                diagnostics: { _ in }
+            )
+
+            let start = Date()
+
+            func budget() -> [IncidentNotification] {
+                recorder.all.filter {
+                    $0.ruleId == "server.buffer-budget.high"
+                }
+            }
+
+            // 95 % from t=0; the rule needs 120 s above 90 %.
+            for seconds in stride(from: 0.0, through: 105, by: 15) {
+                await monitor.record(
+                    capacity(
+                        bufferPeak: 95,
+                        at: seconds,
+                        start: start
+                    )
+                )
+            }
+
+            try Expect.true(
+                budget().isEmpty,
+                "capacity.not-before-sustained"
+            )
+
+            await monitor.record(
+                capacity(
+                    bufferPeak: 95,
+                    at: 120,
+                    start: start
+                )
+            )
+
+            try Expect.equal(
+                budget().map(\.kind),
+                [.opened],
+                "capacity.opened-after-sustained"
+            )
+
+            // Between the levels (80 %): stays open for as long as it lasts.
+            for seconds in stride(from: 135.0, through: 1_200, by: 15) {
+                await monitor.record(
+                    capacity(
+                        bufferPeak: 80,
+                        at: seconds,
+                        start: start
+                    )
+                )
+            }
+
+            try Expect.equal(
+                budget().count,
+                1,
+                "capacity.no-recovery-between-levels"
+            )
+
+            // Below 75 % from t=1215; recovery needs 600 s below.
+            for seconds in stride(from: 1_215.0, through: 1_800, by: 15) {
+                await monitor.record(
+                    capacity(
+                        bufferPeak: 50,
+                        at: seconds,
+                        start: start
+                    )
+                )
+            }
+
+            try Expect.equal(
+                budget().map(\.kind),
+                [.opened],
+                "capacity.not-recovered-early"
+            )
+
+            await monitor.record(
+                capacity(
+                    bufferPeak: 50,
+                    at: 1_815,
+                    start: start
+                )
+            )
+
+            try Expect.equal(
+                budget().map(\.kind),
+                [.opened, .recovered],
+                "capacity.recovered"
+            )
+
+            try Expect.equal(
+                Set(budget().map(\.incidentId)).count,
+                1,
+                "capacity.same-incident"
+            )
+        }
+
+        Step("a footprint ceiling is per service and in bytes") {
+            let recorder = NotificationRecorder()
+
+            let monitor = IncidentMonitor(
+                rules: [],
+                capacityRules: [
+                    .footprintCeiling(
+                        bytes: 100 * 1_048_576,
+                        sustainedFor: 0
+                    )
+                ],
+                notifier: recorder.notifier,
+                diagnostics: { _ in }
+            )
+
+            await monitor.record(
+                capacity(
+                    bufferPeak: 0,
+                    at: 0,
+                    start: Date(),
+                    footprint: 150 * 1_048_576
+                )
+            )
+
+            try Expect.true(
+                recorder.all.contains {
+                    $0.ruleId == "server.memory.footprint"
+                        && ($0.latestDetail ?? "").contains("150.0 MiB")
+                },
+                "capacity.footprint"
+            )
+        }
+
+        Step("capacity samples do not dilute request ratios") {
+            let recorder = NotificationRecorder()
+
+            let monitor = IncidentMonitor(
+                rules: .standardAPI,
+                capacityRules: [],
+                notifier: recorder.notifier,
+                diagnostics: { _ in }
+            )
+
+            let start = Date()
+
+            for index in 0..<100 {
+                await monitor.record(
+                    capacity(
+                        bufferPeak: 0,
+                        at: Double(index),
+                        start: start
+                    )
+                )
+            }
+
+            for index in 0..<20 {
+                await monitor.record(
+                    .request(
+                        HTTPActivityEvent(
+                            serviceName: "svc",
+                            timestamp: start.addingTimeInterval(
+                                100 + Double(index)
+                            ),
+                            method: .get,
+                            path: "/x",
+                            status: index < 4 ? .internalServerError : .ok,
+                            clientDescription: nil,
+                            requestId: nil,
+                            userAgent: nil,
+                            duration: nil
+                        )
+                    )
+                )
+            }
+
+            let ratio = recorder.all.first {
+                $0.ruleId == "http.server-errors.ratio"
+            }
+
+            try Expect.true(
+                ratio == nil,
+                "ratio.below-minimum-failures"
+            )
+
+            for index in 0..<10 {
+                await monitor.record(
+                    .request(
+                        HTTPActivityEvent(
+                            serviceName: "svc",
+                            timestamp: start.addingTimeInterval(
+                                130 + Double(index)
+                            ),
+                            method: .get,
+                            path: "/x",
+                            status: .internalServerError,
+                            clientDescription: nil,
+                            requestId: nil,
+                            userAgent: nil,
+                            duration: nil
+                        )
+                    )
+                )
+            }
+
+            let opened = recorder.all.first {
+                $0.ruleId == "http.server-errors.ratio"
+            }
+
+            try Expect.equal(
+                opened?.totalCount,
+                // Opens at the 10th failure: 4 + 6 among 26 requests. The 100
+                // capacity samples would make it 126.
+                26,
+                "ratio.total-counts-requests-only"
+            )
+        }
+
+        Step("ordinary refusals open an incident only past the spike threshold") {
             let recorder = NotificationRecorder()
 
             let monitor = IncidentMonitor(

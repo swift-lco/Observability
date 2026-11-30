@@ -32,20 +32,24 @@ public actor IncidentMonitor {
     }
 
     private let rules: [IncidentRule]
+    private let capacityRules: [CapacityRule]
     private let notifier: any IncidentNotifier
     private let diagnostics: @Sendable (String) -> Void
 
     private var buckets: [BucketKey: [Sample]] = [:]
     private var active: [BucketKey: ActiveIncident] = [:]
+    private var capacityStates: [BucketKey: CapacityRuleState] = [:]
 
     public init(
         rules: [IncidentRule],
+        capacityRules: [CapacityRule] = .standard,
         notifier: any IncidentNotifier,
         diagnostics: @Sendable @escaping (String) -> Void = {
             print("[observability] \($0)")
         }
     ) {
         self.rules = rules
+        self.capacityRules = capacityRules
         self.notifier = notifier
         self.diagnostics = diagnostics
     }
@@ -53,6 +57,12 @@ public actor IncidentMonitor {
     public func record(
         _ event: ServerEvent
     ) async {
+        if case .capacity(let sample) = event {
+            await record(
+                sample
+            )
+        }
+
         for rule in rules {
             let scope = scopeValue(
                 for: rule.scope,
@@ -76,7 +86,11 @@ public actor IncidentMonitor {
                 }
 
             case .ratio:
-                break
+                // Ratios are over answered requests; capacity and connection events
+                // would only dilute them.
+                guard event.status != nil else {
+                    continue
+                }
             }
 
             var samples = buckets[key] ?? []
@@ -151,6 +165,65 @@ public actor IncidentMonitor {
                     now: event.timestamp
                 )
             )
+        }
+    }
+
+    private func record(
+        _ sample: ServerCapacitySample
+    ) async {
+        for rule in capacityRules {
+            guard let value = rule.metric.value(
+                in: sample
+            ) else {
+                continue
+            }
+
+            let key = BucketKey(
+                ruleId: rule.id,
+                scope: sample.serviceName
+            )
+
+            var state = capacityStates[key] ?? CapacityRuleState()
+
+            let transition = state.apply(
+                value,
+                at: sample.timestamp,
+                rule: rule
+            )
+
+            if let transition,
+               let incident = state.incident {
+                let detail = "\(rule.title): now \(rule.metric.describe(value)), "
+                    + "peak \(rule.metric.describe(state.peak)); "
+                    + "opens at \(rule.metric.describe(rule.openAt)) for \(Int(rule.sustainedFor)) s, "
+                    + "recovers below \(rule.metric.describe(rule.recoverBelow)) for \(Int(rule.recoverAfter)) s"
+
+                await send(
+                    IncidentNotification(
+                        kind: transition == .opened ? .opened : .recovered,
+                        incidentId: incident,
+                        ruleId: rule.id,
+                        ruleTitle: rule.title,
+                        serviceName: sample.serviceName,
+                        scope: sample.serviceName,
+                        openedAt: state.openedAt ?? sample.timestamp,
+                        lastMatchedAt: state.lastAboveAt ?? sample.timestamp,
+                        notifiedAt: sample.timestamp,
+                        matchedCount: state.samplesAbove,
+                        totalCount: state.samplesAbove,
+                        ratio: rule.metric == .footprintBytes ? 0 : state.peak,
+                        sampleRequestIds: [],
+                        latestFailure: nil,
+                        latestDetail: detail
+                    )
+                )
+
+                if transition == .recovered {
+                    state.reset()
+                }
+            }
+
+            capacityStates[key] = state
         }
     }
 

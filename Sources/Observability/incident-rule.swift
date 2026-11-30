@@ -249,22 +249,6 @@ public extension Array where Element == IncidentRule {
                 recoveryInterval: 900
             ),
             .init(
-                id: "http.failure.critical",
-                title: "Critical operational failure",
-                scope: .failure,
-                match: .failureSeverities([
-                    .critical
-                ]),
-                threshold: .immediate,
-                window: 60,
-                recoveryInterval: 600
-            )
-        ]
-    }
-
-    static var standardAPIWithRatio: [IncidentRule] {
-        standardAPI + [
-            .init(
                 id: "http.server-errors.ratio",
                 title: "Elevated HTTP server-error ratio",
                 scope: .service,
@@ -275,6 +259,17 @@ public extension Array where Element == IncidentRule {
                     minimumRatio: 0.10
                 ),
                 window: 300,
+                recoveryInterval: 600
+            ),
+            .init(
+                id: "http.failure.critical",
+                title: "Critical operational failure",
+                scope: .failure,
+                match: .failureSeverities([
+                    .critical
+                ]),
+                threshold: .immediate,
+                window: 60,
                 recoveryInterval: 600
             )
         ]

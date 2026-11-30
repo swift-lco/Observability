@@ -12,6 +12,7 @@ public final class ObservationSystem: @unchecked Sendable {
 
     public init(
         rules: [IncidentRule] = .standardAPI,
+        capacityRules: [CapacityRule] = .standard,
         notifier: any IncidentNotifier,
         bufferLimit: Int = 4_096,
         tickInterval: TimeInterval = 30,
@@ -27,6 +28,7 @@ public final class ObservationSystem: @unchecked Sendable {
 
         let monitor = IncidentMonitor(
             rules: rules,
+            capacityRules: capacityRules,
             notifier: notifier,
             diagnostics: diagnostics
         )
