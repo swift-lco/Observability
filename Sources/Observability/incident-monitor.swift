@@ -225,6 +225,18 @@ public actor IncidentMonitor {
             default:
                 return service
             }
+
+        case .capacity:
+            return service
+
+        case .memoryPressure(let pressure):
+            switch scope {
+            case .failure:
+                return "\(service)|memory-pressure.\(pressure.level.rawValue)"
+
+            default:
+                return service
+            }
         }
     }
 
@@ -280,6 +292,13 @@ public actor IncidentMonitor {
             default:
                 return "connection \(connectionKindName(connection.kind))"
             }
+
+        case .capacity:
+            return nil
+
+        case .memoryPressure(let pressure):
+            return "memory pressure \(pressure.level.rawValue); "
+                + "process footprint \(pressure.footprintBytes / 1_048_576) MiB"
         }
     }
 

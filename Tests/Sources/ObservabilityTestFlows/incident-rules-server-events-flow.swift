@@ -131,7 +131,36 @@ extension ObservabilityFlowSuite {
             )
         }
 
-        Step("ordinary refusals open an incident only past the spike threshold") {
+        Step("memory pressure opens an incident; capacity samples alone do not") {
+            let recorder = NotificationRecorder()
+
+            let monitor = IncidentMonitor(
+                rules: .standardAPI,
+                notifier: recorder.notifier,
+                diagnostics: { _ in }
+            )
+
+            await monitor.record(
+                .memoryPressure(
+                    ServerMemoryPressure(
+                        serviceName: "svc",
+                        timestamp: Date(),
+                        level: .critical,
+                        footprintBytes: 64 * 1_048_576
+                    )
+                )
+            )
+
+            try Expect.true(
+                recorder.all.contains {
+                    $0.ruleId == "server.memory.pressure-critical"
+                        && ($0.latestDetail ?? "").contains("critical")
+                },
+                "rules.pressure.critical"
+            )
+        }
+
+                Step("ordinary refusals open an incident only past the spike threshold") {
             let recorder = NotificationRecorder()
 
             let monitor = IncidentMonitor(

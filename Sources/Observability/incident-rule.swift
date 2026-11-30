@@ -24,6 +24,9 @@ public enum IncidentRuleMatch: Sendable {
     /// Responses the client did not take before the send deadline.
     case sendDeadlines
 
+    /// The system reported memory pressure at or above this level.
+    case memoryPressure(atLeast: ServerMemoryPressureLevel)
+
     func matches(
         _ event: ServerEvent
     ) -> Bool {
@@ -86,6 +89,13 @@ public enum IncidentRuleMatch: Sendable {
             }
 
             return connection.kind == .sendDeadline
+
+        case .memoryPressure(let minimum):
+            guard case .memoryPressure(let pressure) = event else {
+                return false
+            }
+
+            return pressure.level >= minimum
         }
     }
 }
@@ -215,6 +225,28 @@ public extension Array where Element == IncidentRule {
                 threshold: .count(5),
                 window: 300,
                 recoveryInterval: 600
+            ),
+            .init(
+                id: "server.memory.pressure-critical",
+                title: "Host memory pressure critical",
+                scope: .service,
+                match: .memoryPressure(
+                    atLeast: .critical
+                ),
+                threshold: .immediate,
+                window: 60,
+                recoveryInterval: 900
+            ),
+            .init(
+                id: "server.memory.pressure-warning",
+                title: "Host memory pressure warning",
+                scope: .service,
+                match: .memoryPressure(
+                    atLeast: .warning
+                ),
+                threshold: .immediate,
+                window: 60,
+                recoveryInterval: 900
             ),
             .init(
                 id: "http.failure.critical",
