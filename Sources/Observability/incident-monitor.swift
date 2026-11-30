@@ -230,6 +230,13 @@ public actor IncidentMonitor {
     public func tick(
         now: Date = Date()
     ) async {
+        // Spooled notifications that could not be delivered get their retries here.
+        if let delivery = notifier as? IncidentDelivery {
+            await delivery.retryPending(
+                now: now
+            )
+        }
+
         let recoverable = active.values.filter {
             now.timeIntervalSince(
                 $0.lastMatchedAt

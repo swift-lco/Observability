@@ -28,6 +28,18 @@ let package = Package(
         .package(
             url: "https://github.com/swift-webc/Server.git",
             branch: "master"
+        ),
+        .package(
+            url: "https://github.com/swift-sdk/Mail.git",
+            branch: "master"
+        ),
+        .package(
+            url: "https://github.com/swift-lco/Readers.git",
+            branch: "master"
+        ),
+        .package(
+            url: "https://github.com/swift-lco/Writers.git",
+            branch: "master"
         )
     ],
     targets: [
@@ -45,6 +57,22 @@ let package = Package(
                 .product(
                     name: "Server",
                     package: "Server"
+                ),
+                .product(
+                    name: "Mail",
+                    package: "Mail"
+                ),
+                .product(
+                    name: "MailFrame",
+                    package: "Mail"
+                ),
+                .product(
+                    name: "Readers",
+                    package: "Readers"
+                ),
+                .product(
+                    name: "Writers",
+                    package: "Writers"
                 )
             ]
         )

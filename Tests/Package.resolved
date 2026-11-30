@@ -1,5 +1,5 @@
 {
-  "originHash" : "531f9746a715cf562c45b840595d9e4e9bf43332b66cfb7aec22528b2d812396",
+  "originHash" : "ff1ccf6a3c3b3c8607a0fa29134545e5cf0e260987c7de509aef2c643d838892",
   "pins" : [
     {
       "identity" : "ansi",
@@ -92,6 +92,15 @@
       }
     },
     {
+      "identity" : "frame",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/lco-langs/Frame.git",
+      "state" : {
+        "branch" : "master",
+        "revision" : "8c3756066075be94da9698d8fceb9d3427600b14"
+      }
+    },
+    {
       "identity" : "fuzzy",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/swift-lco/Fuzzy.git",
@@ -143,6 +152,15 @@
       "state" : {
         "branch" : "master",
         "revision" : "cf76bc8efe94138dc158a1d941c003b57811a0f1"
+      }
+    },
+    {
+      "identity" : "mail",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swift-sdk/Mail.git",
+      "state" : {
+        "branch" : "master",
+        "revision" : "734b83681f4d0e955956fbe2c91050b9d88a74a3"
       }
     },
     {
@@ -286,7 +304,16 @@
       "location" : "https://github.com/swift-webc/Server.git",
       "state" : {
         "branch" : "master",
-        "revision" : "88961ed81810463c4e3646a078d617c8990959e8"
+        "revision" : "0a6fd8503d3bd8898c05674c89c75f7ca766527a"
+      }
+    },
+    {
+      "identity" : "sqlite",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swift-dsl/SQLite.git",
+      "state" : {
+        "branch" : "master",
+        "revision" : "f1bd7743238f31d8585280936f3a8e85bbb6b0cd"
       }
     },
     {

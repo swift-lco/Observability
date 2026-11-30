@@ -72,10 +72,10 @@ public struct MailerIncidentNotifier: IncidentNotifier {
                 bcc: nil
             ),
             from: from,
-            subject: subject(
+            subject: IncidentMailContent.subject(
                 for: notification
             ),
-            body: body(
+            body: IncidentMailContent.body(
                 for: notification
             ),
             html: false,
@@ -122,59 +122,5 @@ public struct MailerIncidentNotifier: IncidentNotifier {
                 statusCode: http.statusCode
             )
         }
-    }
-
-    private func subject(
-        for notification: IncidentNotification
-    ) -> String {
-        let prefix = notification.kind == .opened
-            ? "ALERT"
-            : "RECOVERED"
-
-        return "[\(prefix)] \(notification.serviceName): \(notification.ruleTitle)"
-    }
-
-    private func body(
-        for notification: IncidentNotification
-    ) -> String {
-        var lines: [String] = [
-            "Incident: \(notification.incidentId.uuidString)",
-            "State: \(notification.kind.rawValue)",
-            "Service: \(notification.serviceName)",
-            "Rule: \(notification.ruleId)",
-            "Scope: \(notification.scope)",
-            "Opened: \(notification.openedAt.formatted(.iso8601))",
-            "Last match: \(notification.lastMatchedAt.formatted(.iso8601))",
-            "Matched: \(notification.matchedCount)",
-            "Observed: \(notification.totalCount)",
-            "Ratio: \(String(format: "%.2f%%", notification.ratio * 100))"
-        ]
-
-        if !notification.sampleRequestIds.isEmpty {
-            lines.append(
-                "Request IDs: \(notification.sampleRequestIds.joined(separator: ", "))"
-            )
-        }
-
-        if let detail = notification.latestDetail {
-            lines.append(
-                "Latest: \(detail)"
-            )
-        }
-
-        if let failure = notification.latestFailure {
-            lines.append(contentsOf: [
-                "Failure code: \(failure.code)",
-                "Failure kind: \(failure.kind.rawValue)",
-                "Failure severity: \(failure.severity.rawValue)",
-                "Dependency: \(failure.dependency ?? "-")",
-                "Retryable: \(failure.retryable.map(String.init) ?? "-")",
-                "Details: \(failure.message)"
-            ])
-        }
-
-        return lines.joined(
-            separator: "\n"
-        )
     }
 }

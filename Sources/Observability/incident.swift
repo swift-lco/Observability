@@ -6,7 +6,7 @@ public enum IncidentNotificationKind: String, Sendable, Codable {
     case recovered
 }
 
-public struct IncidentNotification: Sendable {
+public struct IncidentNotification: Sendable, Codable, Equatable {
     public let kind: IncidentNotificationKind
     public let incidentId: UUID
     public let ruleId: String
@@ -24,6 +24,10 @@ public struct IncidentNotification: Sendable {
 
     /// The latest matching refusal or connection event, without client addresses.
     public let latestDetail: String?
+
+    /// Set by `IncidentDelivery` when a notification goes out late: when it was
+    /// first queued and through which channels it failed before.
+    public var deliveryNote: String?
 
     public init(
         kind: IncidentNotificationKind,
