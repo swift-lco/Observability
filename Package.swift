@@ -40,6 +40,10 @@ let package = Package(
         .package(
             url: "https://github.com/swift-lco/Writers.git",
             branch: "master"
+        ),
+        .package(
+            url: "https://github.com/swift-lco/IO.git",
+            branch: "master"
         )
     ],
     targets: [
@@ -77,6 +81,10 @@ let package = Package(
                 .product(
                     name: "Writers",
                     package: "Writers"
+                ),
+                .product(
+                    name: "IO",
+                    package: "IO"
                 )
             ]
         )

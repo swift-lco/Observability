@@ -1,0 +1,643 @@
+import Foundation
+import HTTP
+import IO
+import os
+import Readers
+import Server
+import Writers
+
+/// One service's activity for one day, written to
+/// `<directory>/<day>/<service>.json` through the day.
+public struct ServiceDigest: Sendable, Codable, Equatable {
+    public var service: String
+    public var day: String
+    public var host: String
+    public var updatedAt: Date
+
+    public var requests: [String: Int] = [:]
+    public var refusals: [String: Int] = [:]
+    public var connections: [String: Int] = [:]
+    public var memoryPressure: [String: Int] = [:]
+
+    public var samples = 0
+    public var bufferPeakBytes = 0
+    public var bufferMaximumBytes: Int?
+    public var connectionPeak = 0
+    public var connectionMaximum: Int?
+    public var footprintPeakBytes = 0
+    public var hostAvailableLowBytes: Int?
+    public var hostTotalBytes = 0
+
+    public var incidentsOpened = 0
+    public var incidentsRecovered = 0
+    public var starts = 0
+    public var pendingDeliveries = 0
+
+    public init(
+        service: String,
+        day: String,
+        host: String,
+        updatedAt: Date
+    ) {
+        self.service = service
+        self.day = day
+        self.host = host
+        self.updatedAt = updatedAt
+    }
+
+    mutating func record(
+        _ event: ServerEvent
+    ) {
+        switch event {
+        case .request(let request):
+            requests[request.status.family.suffix, default: 0] += 1
+
+        case .refusal(let refusal):
+            refusals[refusal.reason.rawValue, default: 0] += 1
+
+        case .connection(let connection):
+            let name: String
+
+            switch connection.kind {
+            case .refusedAtCapacity:
+                name = "refused-at-capacity"
+
+            case .sendDeadline:
+                name = "send-deadline"
+
+            case .sendFailed:
+                name = "send-failed"
+
+            case .receiveFailed:
+                name = "receive-failed"
+            }
+
+            connections[name, default: 0] += 1
+
+        case .capacity(let sample):
+            samples += 1
+            bufferPeakBytes = max(bufferPeakBytes, sample.buffer.peak)
+            bufferMaximumBytes = sample.buffer.maximum
+            connectionPeak = max(connectionPeak, sample.connections.peak)
+            connectionMaximum = sample.connections.maximum
+            footprintPeakBytes = max(footprintPeakBytes, sample.process.footprintBytes)
+            hostTotalBytes = sample.system.totalBytes
+            hostAvailableLowBytes = min(
+                hostAvailableLowBytes ?? Int.max,
+                sample.system.availableBytes
+            )
+
+        case .memoryPressure(let pressure):
+            memoryPressure[pressure.level.rawValue, default: 0] += 1
+        }
+    }
+
+    /// Things that need a look: refusals for capacity, send deadlines, memory
+    /// pressure, incidents, undelivered alerts, restarts.
+    public var concerns: [String] {
+        var concerns: [String] = []
+
+        if let budget = refusals["bufferBudget"], budget > 0 {
+            concerns.append("\(budget) requests refused for buffer budget")
+        }
+
+        if let refused = connections["refused-at-capacity"], refused > 0 {
+            concerns.append("\(refused) connections refused at capacity")
+        }
+
+        if let deadlines = connections["send-deadline"], deadlines > 0 {
+            concerns.append("\(deadlines) responses not taken (send deadline)")
+        }
+
+        let pressure = (memoryPressure["warning"] ?? 0) + (memoryPressure["critical"] ?? 0)
+
+        if pressure > 0 {
+            concerns.append("\(pressure) memory-pressure events")
+        }
+
+        if incidentsOpened > 0 {
+            concerns.append("\(incidentsOpened) incidents opened")
+        }
+
+        if pendingDeliveries > 0 {
+            concerns.append("\(pendingDeliveries) alerts undelivered")
+        }
+
+        if starts > 1 {
+            concerns.append("\(starts) starts (restarts)")
+        }
+
+        if (requests["5xx"] ?? 0) > 0 {
+            concerns.append("\(requests["5xx"] ?? 0) server errors")
+        }
+
+        return concerns
+    }
+
+    /// One line for the combined digest.
+    public var line: String {
+        func count(
+            _ table: [String: Int]
+        ) -> String {
+            table.isEmpty
+                ? "none"
+                : table
+                    .sorted { $0.key < $1.key }
+                    .map { "\($0.key) \($0.value)" }
+                    .joined(separator: ", ")
+        }
+
+        func mib(
+            _ bytes: Int
+        ) -> String {
+            "\(bytes / 1_048_576) MiB"
+        }
+
+        let buffer = bufferMaximumBytes.map {
+            $0 > 0
+                ? "\(Int((Double(bufferPeakBytes) / Double($0) * 100).rounded())) %"
+                : "-"
+        } ?? "-"
+
+        let connectionLimit = connectionMaximum.map { "/\($0)" } ?? ""
+
+        return "requests: \(count(requests)); refused: \(count(refusals)); "
+            + "connections: \(count(connections)); "
+            + "peaks: buffer \(buffer), connections \(connectionPeak)\(connectionLimit), "
+            + "footprint \(mib(footprintPeakBytes)); "
+            + "memory pressure: \(count(memoryPressure)); "
+            + "incidents: \(incidentsOpened) opened, \(incidentsRecovered) recovered; "
+            + "starts: \(starts)"
+    }
+}
+
+public enum ServiceDigestDay {
+    /// `2026-12-01` in `timeZone`.
+    public static func name(
+        _ date: Date,
+        timeZone: TimeZone = .current
+    ) -> String {
+        var calendar = Calendar(
+            identifier: .gregorian
+        )
+        calendar.timeZone = timeZone
+
+        let parts = calendar.dateComponents(
+            [.year, .month, .day],
+            from: date
+        )
+
+        return String(
+            format: "%04d-%02d-%02d",
+            parts.year ?? 0,
+            parts.month ?? 0,
+            parts.day ?? 0
+        )
+    }
+
+    public static var defaultDirectory: URL {
+        URL.homeDirectory.appendingPathComponent(
+            "api-logs/observability/digests",
+            isDirectory: true
+        )
+    }
+}
+
+/// Collects one service's digest and writes it to disk through the day.
+/// `record` is synchronous (called for every event); writing happens in `flush`.
+public final class ServiceDigestRecorder: Sendable {
+    public let service: String
+    public let directory: URL
+    public let timeZone: TimeZone
+
+    private let host = ProcessInfo.processInfo.hostName
+    private let digests = OSAllocatedUnfairLock(
+        initialState: [String: ServiceDigest]()
+    )
+    private let diagnostics: @Sendable (String) -> Void
+
+    public init(
+        service: String,
+        directory: URL = ServiceDigestDay.defaultDirectory,
+        timeZone: TimeZone = .current,
+        diagnostics: @escaping @Sendable (String) -> Void = {
+            print("[observability] \($0)")
+        }
+    ) {
+        self.service = service
+        self.directory = directory
+        self.timeZone = timeZone
+        self.diagnostics = diagnostics
+    }
+
+    public func record(
+        _ event: ServerEvent
+    ) {
+        let day = ServiceDigestDay.name(
+            event.timestamp,
+            timeZone: timeZone
+        )
+
+        digests.withLock { digests in
+            var digest = digests[day] ?? loaded(
+                day
+            )
+
+            digest.record(
+                event
+            )
+
+            digests[day] = digest
+        }
+    }
+
+    /// Counts a start of this service (one per process).
+    public func recordStart(
+        at date: Date = Date()
+    ) {
+        let day = ServiceDigestDay.name(
+            date,
+            timeZone: timeZone
+        )
+
+        digests.withLock { digests in
+            var digest = digests[day] ?? loaded(
+                day
+            )
+
+            digest.starts += 1
+            digests[day] = digest
+        }
+    }
+
+    /// Writes every day held, with incident counts and pending deliveries from
+    /// `delivery`, and forgets days older than yesterday.
+    public func flush(
+        delivery: IncidentDelivery?,
+        now: Date = Date()
+    ) async {
+        let entries = await delivery?.all ?? []
+        let pending = entries.filter { $0.deliveredAt == nil }.count
+
+        let today = ServiceDigestDay.name(
+            now,
+            timeZone: timeZone
+        )
+
+        let yesterday = ServiceDigestDay.name(
+            now.addingTimeInterval(-86_400),
+            timeZone: timeZone
+        )
+
+        let snapshot = digests.withLock { digests in
+            let current = digests
+
+            digests = digests.filter {
+                $0.key == today || $0.key == yesterday
+            }
+
+            return current
+        }
+
+        for (day, var digest) in snapshot {
+            let ofDay = entries.filter {
+                $0.notification.serviceName == service
+                    && ServiceDigestDay.name($0.queuedAt, timeZone: timeZone) == day
+            }
+
+            digest.incidentsOpened = ofDay.filter { $0.notification.kind == .opened }.count
+            digest.incidentsRecovered = ofDay.filter { $0.notification.kind == .recovered }.count
+            digest.pendingDeliveries = pending
+            digest.updatedAt = now
+
+            write(
+                digest
+            )
+        }
+    }
+
+    /// Writes the digest every `interval` until cancelled.
+    public func run(
+        delivery: IncidentDelivery?,
+        every interval: Duration = .seconds(15 * 60)
+    ) async {
+        while !Task.isCancelled {
+            try? await Task.sleep(
+                for: interval
+            )
+
+            await flush(
+                delivery: delivery
+            )
+        }
+    }
+
+    /// A day's digest as already on disk (after a restart), else a new one.
+    private func loaded(
+        _ day: String
+    ) -> ServiceDigest {
+        let url = Self.url(
+            directory: directory,
+            day: day,
+            service: service
+        )
+
+        if let digest = Self.read(
+            url
+        ) {
+            return digest
+        }
+
+        return ServiceDigest(
+            service: service,
+            day: day,
+            host: host,
+            updatedAt: Date()
+        )
+    }
+
+    private func write(
+        _ digest: ServiceDigest
+    ) {
+        do {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [
+                .prettyPrinted,
+                .sortedKeys,
+            ]
+
+            try FileWriter(
+                Self.url(
+                    directory: directory,
+                    day: digest.day,
+                    service: service
+                )
+            )
+            .write(
+                String(
+                    decoding: try encoder.encode(digest),
+                    as: UTF8.self
+                ),
+                options: .overwriteWithoutBackup
+            )
+        } catch {
+            diagnostics(
+                "Digest for \(digest.day) not written: \(error.localizedDescription)"
+            )
+        }
+    }
+
+    static func url(
+        directory: URL,
+        day: String,
+        service: String
+    ) -> URL {
+        directory
+            .appendingPathComponent(
+                day,
+                isDirectory: true
+            )
+            .appendingPathComponent(
+                "\(service).json"
+            )
+    }
+
+    static func read(
+        _ url: URL
+    ) -> ServiceDigest? {
+        guard let text = try? TextFileReader(url)
+            .read(options: .init(missingFilePolicy: .returnEmpty))
+            .text,
+            !text.isEmpty
+        else {
+            return nil
+        }
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        return try? decoder.decode(
+            ServiceDigest.self,
+            from: Data(text.utf8)
+        )
+    }
+}
+
+/// Combines every service's digest for a day into one mail, naming services that
+/// reported earlier in the week but not that day. Run by one service per host.
+public struct ServiceDigestComposer: Sendable {
+    public let directory: URL
+    public let timeZone: TimeZone
+
+    /// Days looked back to know which services exist.
+    public let lookback: Int
+
+    public init(
+        directory: URL = ServiceDigestDay.defaultDirectory,
+        timeZone: TimeZone = .current,
+        lookback: Int = 7
+    ) {
+        self.directory = directory
+        self.timeZone = timeZone
+        self.lookback = lookback
+    }
+
+    public struct Composition: Sendable, Equatable {
+        public let day: String
+        public let digests: [ServiceDigest]
+        public let missing: [String]
+        public let text: String
+        public let needsAttention: Bool
+    }
+
+    public func compose(
+        day: String,
+        reference: Date
+    ) -> Composition {
+        let digests = services(on: day)
+            .compactMap {
+                ServiceDigestRecorder.read(
+                    ServiceDigestRecorder.url(
+                        directory: directory,
+                        day: day,
+                        service: $0
+                    )
+                )
+            }
+            .sorted { $0.service < $1.service }
+
+        var seen = Set<String>()
+
+        for offset in 1...max(1, lookback) {
+            let earlier = ServiceDigestDay.name(
+                reference.addingTimeInterval(-86_400 * Double(offset + 1)),
+                timeZone: timeZone
+            )
+
+            seen.formUnion(
+                services(on: earlier)
+            )
+        }
+
+        let reporting = Set(digests.map(\.service))
+        let missing = seen.subtracting(reporting).sorted()
+
+        let attention = digests.filter { !$0.concerns.isEmpty }
+        let pending = digests.map(\.pendingDeliveries).max() ?? 0
+
+        var lines: [String] = [
+            "Daily digest for \(day) (\(digests.first?.host ?? ProcessInfo.processInfo.hostName))",
+            "",
+            "Services reporting: \(digests.count)"
+                + (seen.isEmpty ? "" : " of \(seen.union(reporting).count) seen in the last \(lookback) days"),
+        ]
+
+        if !missing.isEmpty {
+            lines.append(
+                "MISSING (reported earlier this week, not on \(day)): \(missing.joined(separator: ", "))"
+            )
+        }
+
+        lines.append(
+            "Undelivered alerts: \(pending)"
+        )
+
+        if !attention.isEmpty {
+            lines.append("")
+            lines.append("Needs attention:")
+
+            for digest in attention {
+                lines.append(
+                    "- \(digest.service): \(digest.concerns.joined(separator: "; "))"
+                )
+            }
+        }
+
+        lines.append("")
+        lines.append("All services:")
+
+        for digest in digests {
+            lines.append(
+                "- \(digest.service): \(digest.line)"
+            )
+        }
+
+        return Composition(
+            day: day,
+            digests: digests,
+            missing: missing,
+            text: lines.joined(separator: "\n"),
+            needsAttention: !missing.isEmpty || !attention.isEmpty
+        )
+    }
+
+    /// Sends `day`'s digest once: a `.sent` marker in the day's folder prevents a
+    /// second mail after restarts. Undelivered sends stay in the delivery spool.
+    public func send(
+        day: String,
+        reference: Date,
+        through delivery: IncidentDelivery,
+        serviceName: String
+    ) async -> Bool {
+        let marker = directory
+            .appendingPathComponent(day, isDirectory: true)
+            .appendingPathComponent(".sent")
+
+        if let sent = try? TextFileReader(marker)
+            .read(options: .init(missingFilePolicy: .returnEmpty))
+            .text,
+           !sent.isEmpty {
+            return false
+        }
+
+        let composition = compose(
+            day: day,
+            reference: reference
+        )
+
+        let now = Date()
+
+        try? await delivery.notify(
+            IncidentNotification(
+                kind: .digest,
+                incidentId: UUID(),
+                ruleId: "service.digest",
+                ruleTitle: (composition.needsAttention ? "Needs attention: " : "")
+                    + "daily digest \(day)",
+                serviceName: serviceName,
+                scope: "host",
+                openedAt: now,
+                lastMatchedAt: now,
+                notifiedAt: now,
+                matchedCount: composition.digests.count,
+                totalCount: composition.digests.count + composition.missing.count,
+                ratio: 0,
+                sampleRequestIds: [],
+                latestFailure: nil,
+                latestDetail: composition.text
+            )
+        )
+
+        try? FileWriter(
+            marker
+        )
+        .write(
+            now.formatted(.iso8601),
+            options: .overwriteWithoutBackup
+        )
+
+        return true
+    }
+
+    /// Sends yesterday's digest once a day after `hour` (local), checking every
+    /// `interval`, until cancelled.
+    public func run(
+        hour: Int = 7,
+        through delivery: IncidentDelivery,
+        serviceName: String,
+        every interval: Duration = .seconds(10 * 60)
+    ) async {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+
+        while !Task.isCancelled {
+            let now = Date()
+
+            if calendar.component(.hour, from: now) >= hour {
+                _ = await send(
+                    day: ServiceDigestDay.name(
+                        now.addingTimeInterval(-86_400),
+                        timeZone: timeZone
+                    ),
+                    reference: now,
+                    through: delivery,
+                    serviceName: serviceName
+                )
+            }
+
+            try? await Task.sleep(
+                for: interval
+            )
+        }
+    }
+
+    private func services(
+        on day: String
+    ) -> [String] {
+        let folder = directory.appendingPathComponent(
+            day,
+            isDirectory: true
+        )
+
+        guard let urls = try? FileSystem.default.directory.contents(
+            folder
+        ) else {
+            return []
+        }
+
+        return urls
+            .filter { $0.pathExtension == "json" }
+            .map { $0.deletingPathExtension().lastPathComponent }
+    }
+}

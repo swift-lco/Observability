@@ -16,6 +16,9 @@ public enum IncidentMailContent {
 
         case .notice:
             prefix = "NOTICE"
+
+        case .digest:
+            prefix = "DIGEST"
         }
 
         return "[\(prefix)] \(notification.serviceName): \(notification.ruleTitle)"
@@ -24,6 +27,11 @@ public enum IncidentMailContent {
     public static func body(
         for notification: IncidentNotification
     ) -> String {
+        if notification.kind == .digest {
+            return (notification.latestDetail ?? "")
+                + (notification.deliveryNote.map { "\n\nDelivery: \($0)" } ?? "")
+        }
+
         var lines: [String] = [
             "Incident: \(notification.incidentId.uuidString)",
             "State: \(notification.kind.rawValue)",

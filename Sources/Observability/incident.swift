@@ -7,6 +7,10 @@ public enum IncidentNotificationKind: String, Sendable, Codable {
 
     /// Not an incident: a service announcing itself (start, restart, configuration).
     case notice
+
+    /// The daily digest of every service on a host; its absence means the
+    /// pipeline is broken.
+    case digest
 }
 
 public struct IncidentNotification: Sendable, Codable, Equatable {
