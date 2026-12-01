@@ -7,15 +7,15 @@ import Sensitivity
 /// the key: `network:3f2a91c0` (a Sensitivity handle).
 ///
 /// The reverse lookup (pseudonym → address) lives only in this service's vault
-/// file, written 0600 in a 0700 directory, by default
-/// `~/api-logs/observability/clients/<service>.vault.json`. Logs, incident mail
-/// and digests carry only pseudonyms.
+/// file, `vault.json` in `directory` (a service's `ServerRuntime.clients()`),
+/// written 0600 in a 0700 directory. Logs, incident mail and digests carry only
+/// pseudonyms.
 ///
 /// Rotation is off by default, so a client stays linkable over time (attacks can
 /// be investigated). With `rotation`, the key is derived per period
 /// (`HMAC(key, "epoch-<n>")`): pseudonyms from different periods cannot be linked,
-/// and each period has its own vault file (`<service>.epoch-<n>.vault.json`); files
-/// older than the previous period are deleted.
+/// and each period has its own vault file (`vault.epoch-<n>.json`); files older
+/// than the previous period are deleted.
 public actor ClientPseudonyms {
     public let service: String
     public let rotation: TimeInterval?
@@ -28,7 +28,7 @@ public actor ClientPseudonyms {
     public init(
         key: Data,
         service: String,
-        directory: URL = ClientPseudonyms.defaultDirectory,
+        directory: URL,
         rotation: TimeInterval? = nil,
         now: Date = Date()
     ) {
@@ -51,13 +51,6 @@ public actor ClientPseudonyms {
                 service: service,
                 epoch: epoch
             )
-        )
-    }
-
-    public static var defaultDirectory: URL {
-        URL.homeDirectory.appendingPathComponent(
-            "api-logs/observability/clients",
-            isDirectory: true
         )
     }
 
@@ -173,7 +166,7 @@ public actor ClientPseudonyms {
         epoch: Int?
     ) -> URL {
         directory.appendingPathComponent(
-            epoch.map { "\(service).epoch-\($0).vault.json" } ?? "\(service).vault.json"
+            epoch.map { "vault.epoch-\($0).json" } ?? "vault.json"
         )
     }
 
@@ -181,7 +174,7 @@ public actor ClientPseudonyms {
     private func prune(
         before epoch: Int
     ) {
-        let prefix = "\(service).epoch-"
+        let prefix = "vault.epoch-"
 
         guard let files = try? FileSystem.default.directory.contents(
             directory
@@ -193,11 +186,11 @@ public actor ClientPseudonyms {
             let name = file.lastPathComponent
 
             guard name.hasPrefix(prefix),
-                  name.hasSuffix(".vault.json"),
+                  name.hasSuffix(".json"),
                   let number = Int(
                     name
                         .dropFirst(prefix.count)
-                        .dropLast(".vault.json".count)
+                        .dropLast(".json".count)
                   ),
                   number < epoch
             else {

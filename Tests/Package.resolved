@@ -151,7 +151,7 @@
       "location" : "https://github.com/swift-lco/Loggers.git",
       "state" : {
         "branch" : "master",
-        "revision" : "cf76bc8efe94138dc158a1d941c003b57811a0f1"
+        "revision" : "0673fd9b080a0bb9fe1d01e2bac7d73d830fb568"
       }
     },
     {
@@ -313,7 +313,7 @@
       "location" : "https://github.com/swift-webc/Server.git",
       "state" : {
         "branch" : "master",
-        "revision" : "70c0d5533056fb72e75e1560f3264179b43c1c12"
+        "revision" : "dd6ee6281cca0219968daaf30bfbfeccc2b24258"
       }
     },
     {

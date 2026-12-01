@@ -27,13 +27,13 @@ extension ObservabilityFlowSuite {
             let connector = ClientPseudonyms(
                 key: key,
                 service: "connector",
-                directory: directory
+                directory: directory.appendingPathComponent("connector/clients", isDirectory: true)
             )
 
             let captcher = ClientPseudonyms(
                 key: key,
                 service: "captcher",
-                directory: directory
+                directory: directory.appendingPathComponent("captcher/clients", isDirectory: true)
             )
 
             let fromConnector = await connector.pseudonym(
@@ -68,7 +68,7 @@ extension ObservabilityFlowSuite {
             let restarted = ClientPseudonyms(
                 key: key,
                 service: "connector",
-                directory: directory
+                directory: directory.appendingPathComponent("connector/clients", isDirectory: true)
             )
 
             let afterRestart = await restarted.address(

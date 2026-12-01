@@ -210,13 +210,6 @@ public enum ServiceDigestDay {
             parts.day ?? 0
         )
     }
-
-    public static var defaultDirectory: URL {
-        URL.homeDirectory.appendingPathComponent(
-            "api-logs/observability/digests",
-            isDirectory: true
-        )
-    }
 }
 
 /// Collects one service's digest and writes it to disk through the day.
@@ -234,7 +227,7 @@ public final class ServiceDigestRecorder: Sendable {
 
     public init(
         service: String,
-        directory: URL = ServiceDigestDay.defaultDirectory,
+        directory: URL,
         timeZone: TimeZone = .current,
         diagnostics: @escaping @Sendable (String) -> Void = {
             print("[observability] \($0)")
@@ -450,7 +443,7 @@ public struct ServiceDigestComposer: Sendable {
     public let lookback: Int
 
     public init(
-        directory: URL = ServiceDigestDay.defaultDirectory,
+        directory: URL,
         timeZone: TimeZone = .current,
         lookback: Int = 7
     ) {

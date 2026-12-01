@@ -609,23 +609,9 @@ public actor IncidentDelivery: IncidentNotifier {
 }
 
 public extension IncidentDelivery {
-    /// Where `standard` and `direct` keep a service's spool.
-    static func spoolURL(
-        serviceName: String
-    ) -> URL {
-        URL.homeDirectory
-            .appendingPathComponent(
-                "api-logs/observability",
-                isDirectory: true
-            )
-            .appendingPathComponent(
-                "\(serviceName)-incidents.json"
-            )
-    }
-
     /// Direct SMTP only, for mailer/v2 itself: its own alerts must not depend on it.
     static func direct(
-        serviceName: String,
+        spool: URL,
         recipients: [String],
         alertsAccount: String = "alerts",
         escalation: Escalation? = nil,
@@ -643,19 +629,17 @@ public extension IncidentDelivery {
                     )
                 ),
             ],
-            spool: spoolURL(
-                serviceName: serviceName
-            ),
+            spool: spool,
             escalation: escalation,
             diagnostics: diagnostics
         )
     }
 
     /// mailer/v2 first, then direct SMTP with the host's `alerts` mail account,
-    /// spooled at `~/api-logs/observability/<service>-incidents.json` (beside the
-    /// service logs). Retried on the monitor's tick.
+    /// spooled at `spool` (a service's `ServerRuntime.spool()`). Retried on the
+    /// monitor's tick.
     static func standard(
-        serviceName: String,
+        spool: URL,
         mailer: MailerIncidentNotifier,
         recipients: [String],
         alertsAccount: String = "alerts",
@@ -678,9 +662,7 @@ public extension IncidentDelivery {
                     )
                 ),
             ],
-            spool: spoolURL(
-                serviceName: serviceName
-            ),
+            spool: spool,
             escalation: escalation,
             diagnostics: diagnostics
         )
