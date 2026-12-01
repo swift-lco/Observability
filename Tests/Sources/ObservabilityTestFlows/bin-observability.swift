@@ -17,5 +17,6 @@ enum ObservabilityFlowSuite: TestFlowRegistry {
         incidentRulesServerEventsFlow,
         incidentDeliveryFlow,
         serviceDigestFlow,
+        clientPseudonymsFlow,
     ]
 }

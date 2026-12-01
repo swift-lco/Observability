@@ -133,7 +133,7 @@
       "location" : "https://github.com/swift-lco/IO.git",
       "state" : {
         "branch" : "master",
-        "revision" : "41066378fe9f6a2593e02b6230f2f0c73b98f6a4"
+        "revision" : "78d43c8dde86d841a2caa34d1b3e636e579c28cf"
       }
     },
     {
@@ -296,6 +296,15 @@
       "state" : {
         "branch" : "master",
         "revision" : "f97ddb088c3b5fe7a57596f7426fea6a4eee23e6"
+      }
+    },
+    {
+      "identity" : "sensitivity",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swift-lco/Sensitivity.git",
+      "state" : {
+        "branch" : "master",
+        "revision" : "32221e8abc270add7e364571883c5a6f63454913"
       }
     },
     {
