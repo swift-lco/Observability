@@ -246,6 +246,130 @@ extension ObservabilityFlowSuite {
             )
         }
 
+        Step("several delayed alerts are delivered as one backlog mail") {
+            let smtp = FakeChannel(
+                "smtp",
+                failing: true
+            )
+
+            let delivery = IncidentDelivery(
+                channels: [
+                    smtp.channel,
+                ],
+                spool: temporarySpool(),
+                diagnostics: { _ in }
+            )
+
+            for rule in ["a", "b", "c"] {
+                try? await delivery.notify(
+                    notification(
+                        rule
+                    )
+                )
+            }
+
+            smtp.setFailing(
+                false
+            )
+
+            await delivery.retryPending(
+                now: Date().addingTimeInterval(
+                    61
+                )
+            )
+
+            try Expect.equal(
+                smtp.delivered.map(\.ruleId),
+                [
+                    "alerts.backlog"
+                ],
+                "backlog.one-mail"
+            )
+
+            try Expect.true(
+                smtp.delivered.first?.latestDetail?.components(separatedBy: "\n- ").count == 4,
+                "backlog.lists-all"
+            )
+
+            let pending = await delivery.pending
+
+            try Expect.true(
+                pending.isEmpty,
+                "backlog.all-delivered"
+            )
+        }
+
+        Step("escalation: critical at once, others only when undeliverable, within the hourly limit") {
+            let mail = FakeChannel(
+                "mail",
+                failing: false
+            )
+            let messages = FakeChannel(
+                "imessage",
+                failing: false
+            )
+
+            let delivery = IncidentDelivery(
+                channels: [
+                    mail.channel,
+                ],
+                spool: temporarySpool(),
+                escalation: .init(
+                    channels: [
+                        messages.channel,
+                    ],
+                    immediately: {
+                        $0.ruleId == "critical"
+                    },
+                    limitPerHour: 2
+                ),
+                diagnostics: { _ in }
+            )
+
+            try await delivery.notify(
+                notification("ordinary")
+            )
+
+            try Expect.equal(
+                messages.delivered.count,
+                0,
+                "escalation.not-for-ordinary"
+            )
+
+            try await delivery.notify(
+                notification("critical")
+            )
+
+            try Expect.equal(
+                messages.delivered.map(\.ruleId),
+                [
+                    "critical"
+                ],
+                "escalation.critical-at-once"
+            )
+
+            mail.setFailing(
+                true
+            )
+
+            try? await delivery.notify(
+                notification("undeliverable")
+            )
+
+            try? await delivery.notify(
+                notification("also-undeliverable")
+            )
+
+            try Expect.equal(
+                messages.delivered.map(\.ruleId),
+                [
+                    "critical",
+                    "undeliverable",
+                ],
+                "escalation.undeliverable-within-limit"
+            )
+        }
+
         Step("an undecodable spool is kept aside, not overwritten") {
             let spool = temporarySpool()
 
