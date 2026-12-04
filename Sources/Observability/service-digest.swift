@@ -657,23 +657,11 @@ public struct ServiceDigestComposer: Sendable {
         let now = Date()
 
         try? await delivery.notify(
-            IncidentNotification(
-                kind: .digest,
-                incidentId: UUID(),
-                ruleId: "service.digest",
-                ruleTitle: (composition.needsAttention ? "Needs attention: " : "")
-                    + "daily digest \(day)",
+            notification(
+                composition,
                 serviceName: serviceName,
-                scope: "host",
-                openedAt: now,
-                lastMatchedAt: now,
-                notifiedAt: now,
-                matchedCount: composition.digests.count,
-                totalCount: composition.digests.count + composition.missing.count,
-                ratio: 0,
-                sampleRequestIds: [],
-                latestFailure: nil,
-                latestDetail: composition.text
+                test: false,
+                at: now
             )
         )
 
@@ -686,6 +674,60 @@ public struct ServiceDigestComposer: Sendable {
         )
 
         return true
+    }
+
+    /// Sends `day`'s digest now as a test ("Test: daily digest …"), so the
+    /// layout and the delivery path can be checked on demand. Sets no `.sent`
+    /// marker: the real morning mail goes out as usual. Throws when no
+    /// channel delivered (the notification stays spooled for retry).
+    public func sendTest(
+        day: String,
+        reference: Date,
+        through delivery: IncidentDelivery,
+        serviceName: String
+    ) async throws -> Composition {
+        let composition = compose(
+            day: day,
+            reference: reference
+        )
+
+        try await delivery.notify(
+            notification(
+                composition,
+                serviceName: serviceName,
+                test: true,
+                at: Date()
+            )
+        )
+
+        return composition
+    }
+
+    private func notification(
+        _ composition: Composition,
+        serviceName: String,
+        test: Bool,
+        at now: Date
+    ) -> IncidentNotification {
+        IncidentNotification(
+            kind: .digest,
+            incidentId: UUID(),
+            ruleId: test ? "service.digest.test" : "service.digest",
+            ruleTitle: (test ? "Test: " : "")
+                + (composition.needsAttention ? "Needs attention: " : "")
+                + "daily digest \(composition.day)",
+            serviceName: serviceName,
+            scope: "host",
+            openedAt: now,
+            lastMatchedAt: now,
+            notifiedAt: now,
+            matchedCount: composition.digests.count,
+            totalCount: composition.digests.count + composition.missing.count,
+            ratio: 0,
+            sampleRequestIds: [],
+            latestFailure: nil,
+            latestDetail: composition.text
+        )
     }
 
     /// Sends yesterday's digest once a day after `hour` (local), checking every
