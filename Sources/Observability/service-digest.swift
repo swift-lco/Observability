@@ -37,6 +37,26 @@ public struct ServiceDigest: Sendable, Codable, Equatable {
     public var starts = 0
     public var pendingDeliveries = 0
 
+    /// Checks the service runs itself, per target (the watcher: moxy, each
+    /// host through moxy, the public URLs). nil in digests written before
+    /// checks existed.
+    public var checks: [String: CheckTally]?
+
+    public struct CheckTally: Sendable, Codable, Equatable {
+        public var checks = 0
+        public var failures = 0
+        public var slowestMilliseconds = 0
+
+        public init() {}
+
+        /// Share of checks that passed, in percent, one decimal.
+        public var uptime: String {
+            guard checks > 0 else { return "-" }
+            let percent = Double(checks - failures) / Double(checks) * 100
+            return percent == 100 ? "100%" : String(format: "%.1f%%", percent)
+        }
+    }
+
     public init(
         service: String,
         day: String,
@@ -146,20 +166,24 @@ public struct ServiceDigest: Sendable, Codable, Equatable {
             concerns.append("\(requests["5xx"] ?? 0) server errors")
         }
 
+        for (target, tally) in (checks ?? [:]).sorted(by: { $0.key < $1.key }) where tally.failures > 0 {
+            concerns.append("\(target): \(tally.failures) of \(tally.checks) checks failed (\(tally.uptime) up)")
+        }
+
         return concerns
     }
 
-    /// One line for the combined digest.
-    public var line: String {
+    /// The service's part of the combined digest: its name, then one line
+    /// per topic that has something to say. Empty topics are left out, so a
+    /// quiet service is a short block.
+    public var block: [String] {
         func count(
             _ table: [String: Int]
         ) -> String {
-            table.isEmpty
-                ? "none"
-                : table
-                    .sorted { $0.key < $1.key }
-                    .map { "\($0.key) \($0.value)" }
-                    .joined(separator: ", ")
+            table
+                .sorted { $0.key < $1.key }
+                .map { "\($0.key) \($0.value)" }
+                .joined(separator: ", ")
         }
 
         func mib(
@@ -168,22 +192,57 @@ public struct ServiceDigest: Sendable, Codable, Equatable {
             "\(bytes / 1_048_576) MiB"
         }
 
-        let buffer = bufferMaximumBytes.map {
-            $0 > 0
-                ? "\(Int((Double(bufferPeakBytes) / Double($0) * 100).rounded())) %"
-                : "-"
-        } ?? "-"
+        var rows: [(String, String)] = []
 
+        if !requests.isEmpty {
+            rows.append(("requests", count(requests)))
+        }
+        if !refusals.isEmpty {
+            rows.append(("refused", count(refusals)))
+        }
+        if !connections.isEmpty {
+            rows.append(("connections", count(connections)))
+        }
+        if !outboundCalls.isEmpty {
+            var text = count(outboundCalls)
+            if !outboundFailures.isEmpty {
+                text += "; failed: \(count(outboundFailures))"
+            }
+            rows.append(("outbound", text))
+        }
+
+        let buffer = bufferMaximumBytes.flatMap {
+            $0 > 0 ? "buffer \(Int((Double(bufferPeakBytes) / Double($0) * 100).rounded()))%" : nil
+        }
         let connectionLimit = connectionMaximum.map { "/\($0)" } ?? ""
+        rows.append((
+            "peaks",
+            ([buffer, "connections \(connectionPeak)\(connectionLimit)", "memory \(mib(footprintPeakBytes))"].compactMap { $0 })
+                .joined(separator: ", ")
+        ))
 
-        return "requests: \(count(requests)); refused: \(count(refusals)); "
-            + "connections: \(count(connections)); "
-            + "peaks: buffer \(buffer), connections \(connectionPeak)\(connectionLimit), "
-            + "footprint \(mib(footprintPeakBytes)); "
-            + "memory pressure: \(count(memoryPressure)); "
-            + "outbound: \(count(outboundCalls)), failed \(count(outboundFailures)); "
-            + "incidents: \(incidentsOpened) opened, \(incidentsRecovered) recovered; "
-            + "starts: \(starts)"
+        if !memoryPressure.isEmpty {
+            rows.append(("memory pressure", count(memoryPressure)))
+        }
+        if incidentsOpened > 0 || incidentsRecovered > 0 {
+            rows.append(("incidents", "\(incidentsOpened) opened, \(incidentsRecovered) recovered"))
+        }
+        if starts > 0 {
+            rows.append(("starts", "\(starts)"))
+        }
+        for (target, tally) in (checks ?? [:]).sorted(by: { $0.key < $1.key }) {
+            var text = "\(tally.uptime) up, \(tally.checks) checks"
+            if tally.failures > 0 {
+                text += ", \(tally.failures) failed"
+            }
+            text += ", slowest \(tally.slowestMilliseconds) ms"
+            rows.append(("check \(target)", text))
+        }
+
+        let width = rows.map(\.0.count).max() ?? 0
+        return [service] + rows.map { label, text in
+            "    " + label.padding(toLength: width, withPad: " ", startingAt: 0) + "  " + text
+        }
     }
 }
 
@@ -256,6 +315,35 @@ public final class ServiceDigestRecorder: Sendable {
                 event
             )
 
+            digests[day] = digest
+        }
+    }
+
+    /// Counts one check the service ran itself (per target): passed or not,
+    /// and how long it took.
+    public func recordCheck(
+        _ target: String,
+        passed: Bool,
+        milliseconds: Int,
+        at date: Date = Date()
+    ) {
+        let day = ServiceDigestDay.name(
+            date,
+            timeZone: timeZone
+        )
+
+        digests.withLock { digests in
+            var digest = digests[day] ?? loaded(
+                day
+            )
+
+            var tally = digest.checks?[target] ?? ServiceDigest.CheckTally()
+            tally.checks += 1
+            if !passed {
+                tally.failures += 1
+            }
+            tally.slowestMilliseconds = max(tally.slowestMilliseconds, milliseconds)
+            digest.checks = (digest.checks ?? [:]).merging([target: tally]) { $1 }
             digests[day] = digest
         }
     }
@@ -514,22 +602,23 @@ public struct ServiceDigestComposer: Sendable {
 
         if !attention.isEmpty {
             lines.append("")
-            lines.append("Needs attention:")
+            lines.append("NEEDS ATTENTION")
 
             for digest in attention {
-                lines.append(
-                    "- \(digest.service): \(digest.concerns.joined(separator: "; "))"
-                )
+                lines.append("")
+                lines.append(digest.service)
+                for concern in digest.concerns {
+                    lines.append("    - \(concern)")
+                }
             }
         }
 
         lines.append("")
-        lines.append("All services:")
+        lines.append("ALL SERVICES")
 
         for digest in digests {
-            lines.append(
-                "- \(digest.service): \(digest.line)"
-            )
+            lines.append("")
+            lines.append(contentsOf: digest.block)
         }
 
         return Composition(

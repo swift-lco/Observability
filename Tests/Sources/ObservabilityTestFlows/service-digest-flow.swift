@@ -105,6 +105,10 @@ extension ObservabilityFlowSuite {
                 )
             )
 
+            // checks a service runs itself: uptime per target
+            connector.recordCheck("moxy.http", passed: true, milliseconds: 40, at: noon(1))
+            connector.recordCheck("moxy.http", passed: false, milliseconds: 9000, at: noon(1))
+
             await connector.flush(
                 delivery: nil,
                 now: noon(1)
@@ -151,6 +155,18 @@ extension ObservabilityFlowSuite {
                 "digest.text"
             )
 
+            try Expect.true(
+                composition.text.contains("NEEDS ATTENTION\n\nconnector\n    - ")
+                    && composition.text.contains("    - moxy.http: 1 of 2 checks failed (50.0% up)"),
+                "digest.attention-one-line-per-concern"
+            )
+
+            try Expect.true(
+                composition.text.contains("ALL SERVICES\n\nconnector\n    requests")
+                    && composition.text.contains("check moxy.http  50.0% up, 2 checks, 1 failed, slowest 9000 ms")
+                    && !composition.text.contains("none"),
+                "digest.block-per-service"
+            )
             try Expect.false(
                 composition.text.contains("203.0.113.7"),
                 "digest.no-client-address"
