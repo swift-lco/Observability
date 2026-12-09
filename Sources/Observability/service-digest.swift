@@ -523,19 +523,41 @@ public final class ServiceDigestRecorder: Sendable {
 
 /// Combines every service's digest for a day into one mail, naming services that
 /// reported earlier in the week but not that day. Run by one service per host.
+///
+/// `directory` is the composing tier's own digests (it holds the `.sent`
+/// markers and decides whether the mail needs attention). Each of `tiers` is
+/// another tier on the same host (staging) whose digests follow in a section
+/// of their own: reported, never escalated, since such a tier comes and goes.
 public struct ServiceDigestComposer: Sendable {
     public let directory: URL
+    public let tiers: [Tier]
     public let timeZone: TimeZone
 
     /// Days looked back to know which services exist.
     public let lookback: Int
 
+    /// Another tier's digests: `name` heads its section ("staging" → STAGING).
+    public struct Tier: Sendable, Equatable {
+        public let name: String
+        public let directory: URL
+
+        public init(
+            name: String,
+            directory: URL
+        ) {
+            self.name = name
+            self.directory = directory
+        }
+    }
+
     public init(
         directory: URL,
+        tiers: [Tier] = [],
         timeZone: TimeZone = .current,
         lookback: Int = 7
     ) {
         self.directory = directory
+        self.tiers = tiers
         self.timeZone = timeZone
         self.lookback = lookback
     }
@@ -544,15 +566,112 @@ public struct ServiceDigestComposer: Sendable {
         public let day: String
         public let digests: [ServiceDigest]
         public let missing: [String]
+
+        /// The other tiers' sections, in `tiers` order; a tier with nothing
+        /// that day nor in the lookback is left out.
+        public let tiers: [Section]
         public let text: String
         public let needsAttention: Bool
+    }
+
+    /// One directory's services for the day.
+    public struct Section: Sendable, Equatable {
+        public let name: String
+        public let digests: [ServiceDigest]
+        public let missing: [String]
+
+        /// Services seen that day or in the lookback.
+        public let known: Int
+
+        /// Whether any service reported in the lookback (before `day`).
+        public let seenEarlier: Bool
     }
 
     public func compose(
         day: String,
         reference: Date
     ) -> Composition {
-        let digests = services(on: day)
+        let own = section(
+            name: "",
+            directory: directory,
+            day: day,
+            reference: reference
+        )
+        let others = tiers
+            .map {
+                section(
+                    name: $0.name,
+                    directory: $0.directory,
+                    day: day,
+                    reference: reference
+                )
+            }
+            .filter { $0.known > 0 }
+
+        let attention = own.digests.filter { !$0.concerns.isEmpty }
+        let pending = own.digests.map(\.pendingDeliveries).max() ?? 0
+
+        var lines: [String] = [
+            "Daily digest for \(day) (\(own.digests.first?.host ?? ProcessInfo.processInfo.hostName))",
+            "",
+        ]
+        lines.append(contentsOf: status(own, day: day))
+        lines.append(
+            "Undelivered alerts: \(pending)"
+        )
+
+        if !attention.isEmpty {
+            lines.append("")
+            lines.append("NEEDS ATTENTION")
+            lines.append(contentsOf: concerns(attention))
+        }
+
+        lines.append("")
+        lines.append("ALL SERVICES")
+
+        for digest in own.digests {
+            lines.append("")
+            lines.append(contentsOf: digest.block)
+        }
+
+        for tier in others {
+            lines.append("")
+            lines.append("")
+            lines.append(tier.name.uppercased())
+            lines.append("")
+            lines.append(contentsOf: status(tier, day: day))
+
+            let attention = tier.digests.filter { !$0.concerns.isEmpty }
+
+            if !attention.isEmpty {
+                lines.append("")
+                lines.append("Concerns")
+                lines.append(contentsOf: concerns(attention))
+            }
+
+            for digest in tier.digests {
+                lines.append("")
+                lines.append(contentsOf: digest.block)
+            }
+        }
+
+        return Composition(
+            day: day,
+            digests: own.digests,
+            missing: own.missing,
+            tiers: others,
+            text: lines.joined(separator: "\n"),
+            needsAttention: !own.missing.isEmpty || !attention.isEmpty
+        )
+    }
+
+    private func section(
+        name: String,
+        directory: URL,
+        day: String,
+        reference: Date
+    ) -> Section {
+        let digests = services(in: directory, on: day)
             .compactMap {
                 ServiceDigestRecorder.read(
                     ServiceDigestRecorder.url(
@@ -573,61 +692,53 @@ public struct ServiceDigestComposer: Sendable {
             )
 
             seen.formUnion(
-                services(on: earlier)
+                services(in: directory, on: earlier)
             )
         }
 
         let reporting = Set(digests.map(\.service))
-        let missing = seen.subtracting(reporting).sorted()
 
-        let attention = digests.filter { !$0.concerns.isEmpty }
-        let pending = digests.map(\.pendingDeliveries).max() ?? 0
+        return Section(
+            name: name,
+            digests: digests,
+            missing: seen.subtracting(reporting).sorted(),
+            known: seen.union(reporting).count,
+            seenEarlier: !seen.isEmpty
+        )
+    }
 
-        var lines: [String] = [
-            "Daily digest for \(day) (\(digests.first?.host ?? ProcessInfo.processInfo.hostName))",
-            "",
-            "Services reporting: \(digests.count)"
-                + (seen.isEmpty ? "" : " of \(seen.union(reporting).count) seen in the last \(lookback) days"),
+    private func status(
+        _ section: Section,
+        day: String
+    ) -> [String] {
+        var lines = [
+            "Services reporting: \(section.digests.count)"
+                + (section.seenEarlier ? " of \(section.known) seen in the last \(lookback) days" : ""),
         ]
 
-        if !missing.isEmpty {
+        if !section.missing.isEmpty {
             lines.append(
-                "MISSING (reported earlier this week, not on \(day)): \(missing.joined(separator: ", "))"
+                "MISSING (reported earlier this week, not on \(day)): \(section.missing.joined(separator: ", "))"
             )
         }
 
-        lines.append(
-            "Undelivered alerts: \(pending)"
-        )
+        return lines
+    }
 
-        if !attention.isEmpty {
-            lines.append("")
-            lines.append("NEEDS ATTENTION")
-
-            for digest in attention {
-                lines.append("")
-                lines.append(digest.service)
-                for concern in digest.concerns {
-                    lines.append("    - \(concern)")
-                }
-            }
-        }
-
-        lines.append("")
-        lines.append("ALL SERVICES")
+    private func concerns(
+        _ digests: [ServiceDigest]
+    ) -> [String] {
+        var lines: [String] = []
 
         for digest in digests {
             lines.append("")
-            lines.append(contentsOf: digest.block)
+            lines.append(digest.service)
+            for concern in digest.concerns {
+                lines.append("    - \(concern)")
+            }
         }
 
-        return Composition(
-            day: day,
-            digests: digests,
-            missing: missing,
-            text: lines.joined(separator: "\n"),
-            needsAttention: !missing.isEmpty || !attention.isEmpty
-        )
+        return lines
     }
 
     /// Sends `day`'s digest once: a `.sent` marker in the day's folder prevents a
@@ -763,6 +874,7 @@ public struct ServiceDigestComposer: Sendable {
     }
 
     private func services(
+        in directory: URL,
         on day: String
     ) -> [String] {
         let folder = directory.appendingPathComponent(

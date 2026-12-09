@@ -183,6 +183,87 @@ extension ObservabilityFlowSuite {
             )
         }
 
+        Step("another tier's digests follow in their own section, never escalated") {
+            let live = temporaryDirectory()
+            let staging = temporaryDirectory()
+
+            func recorder(
+                _ service: String,
+                _ directory: URL
+            ) -> ServiceDigestRecorder {
+                ServiceDigestRecorder(
+                    service: service,
+                    directory: directory,
+                    timeZone: utc,
+                    diagnostics: { _ in }
+                )
+            }
+
+            let stat = recorder("Stat", live)
+            stat.record(request("Stat", status: .ok, at: noon(1)))
+            await stat.flush(delivery: nil, now: noon(1))
+
+            // staging: Site reports, SiteTest only the day before, and Site has an error
+            let site = recorder("Site", staging)
+            site.record(request("Site", status: .internalServerError, at: noon(1)))
+            await site.flush(delivery: nil, now: noon(1))
+
+            let siteTest = recorder("SiteTest", staging)
+            siteTest.record(request("SiteTest", status: .ok, at: noon(0)))
+            await siteTest.flush(delivery: nil, now: noon(0))
+
+            let composition = ServiceDigestComposer(
+                directory: live,
+                tiers: [
+                    .init(name: "staging", directory: staging),
+                    .init(name: "empty", directory: temporaryDirectory()),
+                ],
+                timeZone: utc
+            )
+            .compose(
+                day: "2026-11-30",
+                reference: noon(2)
+            )
+
+            try Expect.equal(
+                composition.digests.map(\.service),
+                ["Stat"],
+                "digest.tiers.own-services"
+            )
+            try Expect.equal(
+                composition.tiers.map(\.name),
+                ["staging"],
+                "digest.tiers.empty-tier-left-out"
+            )
+            try Expect.equal(
+                composition.tiers.first?.missing,
+                ["SiteTest"],
+                "digest.tiers.missing-per-tier"
+            )
+            try Expect.false(
+                composition.needsAttention,
+                "digest.tiers.not-escalated"
+            )
+
+            let text = composition.text
+            let section = text.range(of: "\n\n\nSTAGING\n\n")
+
+            try Expect.true(
+                section != nil
+                    && text[section!.upperBound...].hasPrefix("Services reporting: 1 of 2 seen in the last 7 days\nMISSING (reported earlier this week, not on 2026-11-30): SiteTest"),
+                "digest.tiers.section-status"
+            )
+            try Expect.true(
+                text.contains("Concerns\n\nSite\n    - 1 server errors")
+                    && !text.contains("NEEDS ATTENTION"),
+                "digest.tiers.concerns-in-section"
+            )
+            try Expect.true(
+                text.components(separatedBy: "MISSING").count == 2,
+                "digest.tiers.missing-only-in-its-section"
+            )
+        }
+
         Step("a day's digest is sent once, even after a restart") {
             let directory = temporaryDirectory()
 
