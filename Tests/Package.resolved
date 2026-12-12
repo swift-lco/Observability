@@ -43,7 +43,7 @@
       "location" : "https://github.com/swift-lco/Cryptography.git",
       "state" : {
         "branch" : "master",
-        "revision" : "01e17889f2b16c05afc22580f8f3cdee2d84ce3d"
+        "revision" : "e0138600fda5cdeb524e315a891e838694ad454b"
       }
     },
     {
@@ -61,7 +61,7 @@
       "location" : "https://github.com/swift-dsl/DSL",
       "state" : {
         "branch" : "master",
-        "revision" : "4d5aee923560685b5650527181182f8d079683b9"
+        "revision" : "21dc85c238aa7f09aaa41f29e738dad7f99ff1f4"
       }
     },
     {
@@ -124,7 +124,7 @@
       "location" : "https://github.com/swift-webc/HTTP.git",
       "state" : {
         "branch" : "master",
-        "revision" : "61c2487f2a0823eb71907198e85c992aeb280f9e"
+        "revision" : "f062dba2b2c68311ac0d0433aac68cf6f299c307"
       }
     },
     {
@@ -151,7 +151,7 @@
       "location" : "https://github.com/swift-lco/Loggers.git",
       "state" : {
         "branch" : "master",
-        "revision" : "0673fd9b080a0bb9fe1d01e2bac7d73d830fb568"
+        "revision" : "8b736d86f974efb57c53a83c1fe1cf3112b4a4eb"
       }
     },
     {
@@ -160,7 +160,7 @@
       "location" : "https://github.com/swift-sdk/Mail.git",
       "state" : {
         "branch" : "master",
-        "revision" : "734b83681f4d0e955956fbe2c91050b9d88a74a3"
+        "revision" : "514077a812ec8d148c2e36238f81fc211adf7c00"
       }
     },
     {
@@ -196,7 +196,7 @@
       "location" : "https://github.com/swift-lco/Milieu.git",
       "state" : {
         "branch" : "master",
-        "revision" : "577ab1caa1513151b6b1d2dcff5fa857533890cd"
+        "revision" : "cc082c07487f78e31f973cd7991510e0d02e2f53"
       }
     },
     {
@@ -223,7 +223,7 @@
       "location" : "https://github.com/swift-lco/Path.git",
       "state" : {
         "branch" : "master",
-        "revision" : "b598acf7b0156c546307d3819b4318ecaf2d3168"
+        "revision" : "2865f4e5fe7632d2614c45073de8ac86cfe76161"
       }
     },
     {
@@ -241,7 +241,7 @@
       "location" : "https://github.com/swift-lco/Primitives.git",
       "state" : {
         "branch" : "master",
-        "revision" : "613fb9e91d2d0c631592372f38b975a99f0e0765"
+        "revision" : "fd742bc75a0d535f9f0de3c320a7df47f1153af5"
       }
     },
     {
@@ -277,7 +277,7 @@
       "location" : "https://github.com/swift-lco/Reporting.git",
       "state" : {
         "branch" : "master",
-        "revision" : "073ae9021b5e606684bf35e1bfa1dd2ee393106c"
+        "revision" : "6674d80bc693e1c72822d4f687f2af191867e53e"
       }
     },
     {
@@ -313,7 +313,7 @@
       "location" : "https://github.com/swift-webc/Server.git",
       "state" : {
         "branch" : "master",
-        "revision" : "dd6ee6281cca0219968daaf30bfbfeccc2b24258"
+        "revision" : "2e3a82751f5d9d2bdfbbf6860a6a2583b7e5780e"
       }
     },
     {
@@ -382,7 +382,7 @@
     {
       "identity" : "tokens",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/swift-langs/Tokens",
+      "location" : "https://github.com/swift-langs/Tokens.git",
       "state" : {
         "branch" : "master",
         "revision" : "1c0d1a3709915782007c48d50e2745f64fc877a7"

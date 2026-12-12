@@ -19,6 +19,10 @@ public struct ServiceDigest: Sendable, Codable, Equatable {
     public var connections: [String: Int] = [:]
     public var memoryPressure: [String: Int] = [:]
 
+    /// Load levels entered (`ServerAdmission`), per level. nil in digests written
+    /// before admission control existed.
+    public var loadLevels: [String: Int]?
+
     /// Calls made per upstream host, and how many of them failed.
     public var outboundCalls: [String: Int] = [:]
     public var outboundFailures: [String: Int] = [:]
@@ -86,6 +90,12 @@ public struct ServiceDigest: Sendable, Codable, Equatable {
             case .refusedAtCapacity:
                 name = "refused-at-capacity"
 
+            case .refusedPerClient:
+                name = "refused-per-client"
+
+            case .refusedUnderLoad:
+                name = "refused-under-load"
+
             case .sendDeadline:
                 name = "send-deadline"
 
@@ -114,6 +124,12 @@ public struct ServiceDigest: Sendable, Codable, Equatable {
         case .memoryPressure(let pressure):
             memoryPressure[pressure.level.rawValue, default: 0] += 1
 
+        case .load(let change):
+            if change.to > change.from {
+                loadLevels = loadLevels ?? [:]
+                loadLevels?[change.to.rawValue, default: 0] += 1
+            }
+
         case .outbound(let call):
             outboundCalls[call.host, default: 0] += 1
 
@@ -134,6 +150,24 @@ public struct ServiceDigest: Sendable, Codable, Equatable {
 
         if let refused = connections["refused-at-capacity"], refused > 0 {
             concerns.append("\(refused) connections refused at capacity")
+        }
+
+        if let overloaded = refusals["overloaded"], overloaded > 0 {
+            concerns.append("\(overloaded) requests refused while shedding load")
+        }
+
+        if let perClient = connections["refused-per-client"], perClient > 0 {
+            concerns.append("\(perClient) connections refused at the per-client limit")
+        }
+
+        if let underLoad = connections["refused-under-load"], underLoad > 0 {
+            concerns.append("\(underLoad) connections refused while shedding load")
+        }
+
+        for level in ["critical", "pressure"] {
+            if let entered = loadLevels?[level], entered > 0 {
+                concerns.append("load \(level) entered \(entered) times")
+            }
         }
 
         if let deadlines = connections["send-deadline"], deadlines > 0 {
@@ -223,6 +257,9 @@ public struct ServiceDigest: Sendable, Codable, Equatable {
 
         if !memoryPressure.isEmpty {
             rows.append(("memory pressure", count(memoryPressure)))
+        }
+        if let loadLevels, !loadLevels.isEmpty {
+            rows.append(("load levels entered", count(loadLevels)))
         }
         if incidentsOpened > 0 || incidentsRecovered > 0 {
             rows.append(("incidents", "\(incidentsOpened) opened, \(incidentsRecovered) recovered"))

@@ -27,6 +27,9 @@ public enum IncidentRuleMatch: Sendable {
     /// The system reported memory pressure at or above this level.
     case memoryPressure(atLeast: ServerMemoryPressureLevel)
 
+    /// Admission control entered this load level or a higher one (`ServerAdmission`).
+    case load(atLeast: ServerLoadLevel)
+
     /// Outbound calls that got no response or a 5xx.
     case outboundFailures
 
@@ -99,6 +102,14 @@ public enum IncidentRuleMatch: Sendable {
             }
 
             return pressure.level >= minimum
+
+        case .load(let minimum):
+            guard case .load(let change) = event else {
+                return false
+            }
+
+            return change.to >= minimum
+                && change.to > change.from
 
         case .outboundFailures:
             guard case .outbound(let call) = event else {
@@ -235,6 +246,28 @@ public extension Array where Element == IncidentRule {
                 threshold: .count(5),
                 window: 300,
                 recoveryInterval: 600
+            ),
+            .init(
+                id: "server.load.critical",
+                title: "Shedding load: new connections and requests refused",
+                scope: .service,
+                match: .load(
+                    atLeast: .critical
+                ),
+                threshold: .immediate,
+                window: 60,
+                recoveryInterval: 900
+            ),
+            .init(
+                id: "server.load.pressure",
+                title: "Under load pressure: per-client limits reduced",
+                scope: .service,
+                match: .load(
+                    atLeast: .pressure
+                ),
+                threshold: .immediate,
+                window: 60,
+                recoveryInterval: 900
             ),
             .init(
                 id: "server.memory.pressure-critical",

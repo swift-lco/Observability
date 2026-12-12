@@ -321,6 +321,15 @@ public actor IncidentMonitor {
             default:
                 return service
             }
+
+        case .load(let change):
+            switch scope {
+            case .failure:
+                return "\(service)|load.\(change.to.rawValue)"
+
+            default:
+                return service
+            }
         }
     }
 
@@ -387,6 +396,13 @@ public actor IncidentMonitor {
         case .memoryPressure(let pressure):
             return "memory pressure \(pressure.level.rawValue); "
                 + "process footprint \(pressure.footprintBytes / 1_048_576) MiB"
+
+        case .load(let change):
+            let reasons = change.reasons.isEmpty
+                ? ""
+                : " (" + change.reasons.joined(separator: ", ") + ")"
+
+            return "load \(change.from.rawValue) -> \(change.to.rawValue)\(reasons)"
         }
     }
 
@@ -396,6 +412,12 @@ public actor IncidentMonitor {
         switch kind {
         case .refusedAtCapacity:
             return "refused-at-capacity"
+
+        case .refusedPerClient:
+            return "refused-per-client"
+
+        case .refusedUnderLoad:
+            return "refused-under-load"
 
         case .sendDeadline:
             return "send-deadline"
