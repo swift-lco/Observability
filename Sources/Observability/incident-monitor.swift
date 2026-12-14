@@ -358,8 +358,18 @@ public actor IncidentMonitor {
         of event: ServerEvent
     ) -> String? {
         switch event {
-        case .request:
-            return nil
+        case .request(let request):
+            // the route, so a service-wide incident says where it fails
+            // (never the query: it can carry tokens, and mail leaves the host)
+            let path = request.routePattern
+                ?? String(request.path.prefix { $0 != "?" && $0 != "#" })
+            var text = "\(request.method.rawValue) \(path) → \(request.status.code)"
+            if let failure = request.failure {
+                text += " (\(failure.code)"
+                    + (failure.dependency.map { ", dependency \($0)" } ?? "")
+                    + ")"
+            }
+            return text
 
         case .refusal(let refusal):
             let request = [

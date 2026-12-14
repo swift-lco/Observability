@@ -15,6 +15,7 @@ enum ObservabilityFlowSuite: TestFlowRegistry {
 
     static let flows: [TestFlow] = [
         incidentRulesServerEventsFlow,
+        heldSubmissionsFlow,
         incidentDeliveryFlow,
         serviceDigestFlow,
         clientPseudonymsFlow,

@@ -33,6 +33,15 @@ public enum IncidentRuleMatch: Sendable {
     /// Outbound calls that got no response or a 5xx.
     case outboundFailures
 
+    /// Outbound calls to one of these hosts that got no response or a 5xx:
+    /// one dependency watched more strictly than the rest.
+    case outboundFailuresTo(hosts: Set<String>)
+
+    /// Responses a handler tagged with one of these failure codes
+    /// (`HTTPResponse.reporting`), whatever their status: the routes that
+    /// matter enough to be named.
+    case failureCodes(Set<String>)
+
     func matches(
         _ event: ServerEvent
     ) -> Bool {
@@ -117,6 +126,25 @@ public enum IncidentRuleMatch: Sendable {
             }
 
             return call.failed
+
+        case .outboundFailuresTo(let hosts):
+            guard case .outbound(let call) = event else {
+                return false
+            }
+
+            return call.failed
+                && hosts.contains(call.host)
+
+        case .failureCodes(let codes):
+            guard case .request(let request) = event,
+                  let failure = request.failure
+            else {
+                return false
+            }
+
+            return codes.contains(
+                failure.code
+            )
         }
     }
 }
